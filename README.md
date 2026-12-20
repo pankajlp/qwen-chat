@@ -20,6 +20,15 @@ on your own machine.
 - **Memory:** facts the model remembers about you, stored in your browser.
 - **Code mode:** the model can read and edit files in one project folder. Every change needs your
   approval.
+- **Your Mac mode** (in the Code menu): Qwen works across your home folder, apps, Calendar,
+  Reminders, Notes, clipboard and Shortcuts. It can also see the screen and press buttons or type.
+  - It reads on its own. It asks before it changes, clicks or types anything.
+  - It never deletes: things only go to the Trash.
+  - Folders holding keys, passwords and logins are off limits.
+  - It works only on the Mac itself, never through the public or owner links.
+  - Using apps and the screen needs the helper app, Qwen Hands. Build it with `bin/build-hands.sh`,
+    then turn it on in System Settings → Privacy & Security → Accessibility and → Screen &
+    System Audio Recording.
 - **Connectors:** Google, Microsoft and X accounts through your own OAuth app. Tokens are kept in
   the macOS Keychain and are owner-only.
 - **Skills:** type `/name` to load a skill from `skills/`. See [skills/SOURCES.md](skills/SOURCES.md)

@@ -754,3 +754,11 @@
 .interrupted { display: flex; align-items: center; gap: 12px; max-width: 760px; margin: 10px auto 18px; padding: 10px 14px; border: 1px dashed var(--border); border-radius: 12px; color: var(--muted); font-size: 13.5px; }
 .interrupted span { flex: 1; }
 .interrupted .btn { padding: 5px 12px; font-size: 13px; }
+
+/* Your Mac mode */
+.mac-perms { max-width: 680px; margin: 10px auto 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface)); font-size: 12.5px; line-height: 1.5; color: var(--muted); text-align: left; }
+.mac-perms b { color: var(--text); font-weight: 600; }
+.mac-perms button { margin: 8px 6px 0 0; padding: 4px 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); font-size: 12.5px; cursor: pointer; }
+body:not(.mac-mode) .mac-perms { display: none; }
+details.tool img.shot { display: block; max-width: 100%; margin: 8px 10px 10px; border-radius: 6px; border: 1px solid var(--border); }

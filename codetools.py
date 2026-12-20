@@ -1,18 +1,22 @@
-"""Code mode tools: let the local model work inside one project folder.
+"""Code mode tools: let the local model work inside one project folder, or (Your Mac mode)
+anywhere in your home folder.
 
-Read-only tools (list_files, read_file, search) run straight away.
-write_file, edit_file and run_command are previewed first (dry_run) and only
-run after you click Allow in the app.
+Read-only tools (list_files, read_file, search, find_files) run straight away.
+write_file, edit_file, run_command, move_file, make_folder and move_to_trash are
+previewed first (dry_run) and only run after you click Allow in the app.
 
-Every path is resolved inside the chosen project folder; anything that would
-escape it (.., symlinks, absolute paths elsewhere) is refused.
+Every path is resolved inside the chosen folder; anything that would escape it
+(.., symlinks, absolute paths elsewhere) is refused. In Your Mac mode the folder is
+your home folder, minus the places that hold keys, passwords and logins (PRIVATE).
 """
 import difflib
 import fnmatch
 import os
 import re
+import shutil
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import websearch  # noqa: E402
@@ -29,7 +33,38 @@ class ToolError(Exception):
     pass
 
 
+MAC_ROOT = ":mac"  # Your Mac mode: the whole home folder
+HOME = os.path.realpath(os.path.expanduser("~"))
+# Never readable or writable in Your Mac mode: keys, passwords, logins, other people's messages.
+# (Relative to the home folder; a folder blocks everything inside it.)
+PRIVATE = (
+    ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".netrc", ".npmrc", ".pypirc", ".git-credentials",
+    ".config/gh", ".config/gcloud", ".claude/.credentials.json", ".password-store",
+    "Library/Keychains", "Library/Cookies", "Library/Messages", "Library/Mail", "Library/Accounts",
+    "Library/Application Support/Google/Chrome", "Library/Application Support/Firefox",
+    "Library/Application Support/BraveSoftware", "Library/Application Support/Microsoft Edge",
+    "Library/Application Support/Arc", "Library/Safari", "Library/Containers/com.apple.Safari",
+    "Library/Group Containers/group.com.apple.notes", "Library/Application Support/AddressBook",
+    "Library/Application Support/com.apple.TCC", "Library/Application Support/1Password",
+)
+PRIVATE_NAMES = re.compile(r"^(\.env(\..+)?|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?|.*\.(pem|key|p12|pfx|keychain-db|kdbx))$", re.I)
+
+
+def is_private(full):
+    """True for paths Qwen must not touch in Your Mac mode."""
+    if not (full == HOME or full.startswith(HOME + os.sep)):
+        return False
+    relp = os.path.relpath(full, HOME)
+    for p in PRIVATE:
+        if relp == p or relp.startswith(p + os.sep):
+            return True
+    name = os.path.basename(full)
+    return bool(PRIVATE_NAMES.match(name)) and name != ".env.example"
+
+
 def check_root(root):
+    if root == MAC_ROOT:
+        return HOME
     if not root or not os.path.isabs(root):
         raise ToolError("choose a project folder first")
     real = os.path.realpath(root)
@@ -44,7 +79,9 @@ def resolve(root, path):
     path = (path or ".").strip()
     full = os.path.realpath(os.path.join(root, os.path.expanduser(path)))
     if full != root and not full.startswith(root + os.sep):
-        raise ToolError(f"{path} is outside the project folder")
+        raise ToolError(f"{path} is outside the {'home' if root == HOME else 'project'} folder")
+    if root == HOME and is_private(full):
+        raise ToolError(f"{path} holds keys, passwords or logins, so Qwen is not allowed to open it")
     return full
 
 
@@ -85,7 +122,8 @@ def list_files(root, path=".", depth=2):
     out, count = [], 0
     for dirpath, dirs, files in os.walk(base):
         level = rel(base, dirpath).count(os.sep) + (0 if dirpath == base else 1)
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")
+                         and not (root == HOME and is_private(os.path.join(dirpath, d))))
         if level >= depth:
             dirs[:] = []
         indent = "  " * level
@@ -93,6 +131,8 @@ def list_files(root, path=".", depth=2):
             out.append(f"{indent[:-2]}{os.path.basename(dirpath)}/")
         for f in sorted(files):
             if f.startswith(".") and f not in (".env.example", ".gitignore"):
+                continue
+            if root == HOME and is_private(os.path.join(dirpath, f)):
                 continue
             out.append(f"{indent}{f}")
             count += 1
@@ -145,13 +185,22 @@ def search(root, pattern, path=".", glob=None):
         rx = re.compile(pattern)
     except re.error as e:
         raise ToolError(f"bad regex: {e}")
-    hits = []
+    if root == HOME and base == HOME:
+        raise ToolError("searching inside every file in your home folder would take too long: give a folder "
+                        "(for example Documents), or use find_files to find files by name")
+    hits, seen, started = [], 0, time.time()
     for dirpath, dirs, files in os.walk(base):
-        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")
+                   and not (root == HOME and (d == "Library" or is_private(os.path.join(dirpath, d))))]
         for f in files:
             if glob and not fnmatch.fnmatch(f, glob):
                 continue
+            seen += 1
+            if seen > 20000 or time.time() - started > 30:
+                return "\n".join(hits + ["… (stopped: too many files; search a smaller folder)"]) if hits else "no matches in the files checked (stopped: too many files; search a smaller folder)"
             full = os.path.join(dirpath, f)
+            if root == HOME and is_private(full):
+                continue
             try:
                 if os.path.getsize(full) > MAX_READ_BYTES:
                     continue
@@ -288,13 +337,100 @@ def read_image_text(root, path, pages=""):
         raise ToolError(str(e))
 
 
+def find_files(root, name="", kind="", path=".", limit=50):
+    """Find files and folders by name with Spotlight (fast, whole folder tree)."""
+    base = resolve(root, path)
+    name = str(name or "").strip()
+    kinds = {"pdf": "com.adobe.pdf", "image": "public.image", "folder": "public.folder", "document": "public.content",
+             "spreadsheet": "public.spreadsheet", "presentation": "public.presentation", "audio": "public.audio",
+             "video": "public.movie", "app": "com.apple.application-bundle"}
+    parts = []
+    if name:
+        parts.append('kMDItemFSName == "*%s*"cd' % name.replace('"', '').replace('\\', ''))
+    if kind:
+        if kind not in kinds:
+            raise ToolError(f"kind must be one of: {', '.join(kinds)}")
+        parts.append(f'kMDItemContentTypeTree == "{kinds[kind]}"')
+    if not parts:
+        raise ToolError("give a name (part of the file name) or a kind")
+    try:
+        p = subprocess.run(["mdfind", "-onlyin", base, " && ".join(parts)], capture_output=True, text=True, timeout=30, errors="replace")
+    except subprocess.TimeoutExpired:
+        raise ToolError("Spotlight took too long; try a smaller folder")
+    limit = max(1, min(int(limit or 50), 200))
+    paths = [x for x in p.stdout.splitlines() if x and not (root == HOME and is_private(os.path.realpath(x)))
+             and "/." not in x[len(base):]]
+    if not paths:
+        return "nothing found (Spotlight may not index this folder; list_files can browse it)"
+    def when(x):
+        try:
+            return os.path.getmtime(x)
+        except OSError:
+            return 0
+    paths.sort(key=when, reverse=True)  # newest first
+    out = [f"{rel(root, x)}  ({time.strftime('%Y-%m-%d', time.localtime(when(x)))})" for x in paths[:limit]]
+    if len(paths) > limit:
+        out.append(f"… and {len(paths) - limit} more (newest shown first)")
+    return "\n".join(out)
+
+
+def move_file(root, source, destination, dry_run=True):
+    """Move or rename a file or folder (never overwrites)."""
+    src, dst = resolve(root, source), resolve(root, destination)
+    if not os.path.exists(src):
+        raise ToolError(f"not found: {source}")
+    if src == root:
+        raise ToolError("can't move the whole folder")
+    if os.path.isdir(dst):
+        dst = os.path.join(dst, os.path.basename(src))
+        resolve(root, rel(root, dst))
+    if os.path.exists(dst):
+        raise ToolError(f"{rel(root, dst)} already exists; pick another name")
+    if dry_run:
+        return {"preview": f"{rel(root, src)}\n→ {rel(root, dst)}", "summary": "Move a file"}
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    shutil.move(src, dst)
+    return f"Moved {rel(root, src)} → {rel(root, dst)}"
+
+
+def make_folder(root, path, dry_run=True):
+    full = resolve(root, path)
+    if os.path.exists(full):
+        return f"{rel(root, full)} already exists" if os.path.isdir(full) else f"Error: {rel(root, full)} is a file"
+    if dry_run:
+        return {"preview": rel(root, full) + "/", "summary": "Make a folder"}
+    os.makedirs(full)
+    return f"Made the folder {rel(root, full)}"
+
+
+def move_to_trash(root, path, dry_run=True):
+    """Move to the Trash (Put Back works). Never deletes for good."""
+    full = resolve(root, path)
+    if not os.path.exists(full):
+        raise ToolError(f"not found: {path}")
+    if full == root:
+        raise ToolError("can't trash the whole folder")
+    if dry_run:
+        n = sum(len(f) for _, _, f in os.walk(full)) if os.path.isdir(full) else 1
+        return {"preview": f"{rel(root, full)}{'/' if os.path.isdir(full) else ''}  ({n} file{'s' if n != 1 else ''})", "summary": "Move to the Trash"}
+    p = subprocess.run(["osascript", "-l", "JavaScript", "-e",
+                        "function run(a){ObjC.import('Foundation');var e=$();"
+                        "var ok=$.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError($.NSURL.fileURLWithPath(a[0]),null,e);"
+                        "return ok?'ok':ObjC.unwrap(e[0].localizedDescription)}", full],
+                       capture_output=True, text=True, timeout=60)
+    if p.stdout.strip() != "ok":
+        raise ToolError(p.stdout.strip() or p.stderr.strip() or "could not move it to the Trash")
+    return f"Moved {rel(root, full)} to the Trash (Finder's Put Back can restore it)"
+
+
 TOOLS = {
     "list_files": list_files, "read_file": read_file, "search": search,
     "write_file": write_file, "edit_file": edit_file, "run_command": run_command,
     "web_search": web_search, "web_fetch": web_fetch, "download_file": download_file,
-    "read_image_text": read_image_text,
+    "read_image_text": read_image_text, "find_files": find_files,
+    "move_file": move_file, "make_folder": make_folder, "move_to_trash": move_to_trash,
 }
-NEEDS_APPROVAL = {"write_file", "edit_file", "run_command", "download_file"}
+NEEDS_APPROVAL = {"write_file", "edit_file", "run_command", "download_file", "move_file", "make_folder", "move_to_trash"}
 
 
 def call(root, name, args, dry_run=True):

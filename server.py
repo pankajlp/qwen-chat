@@ -18,6 +18,7 @@ import webbrowser
 
 import codetools
 import connectors
+import mactools
 import ocr
 import skills
 import websearch
@@ -162,7 +163,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             req = json.loads(self.rfile.read(length) or b"{}")
         except (ValueError, json.JSONDecodeError):
             return self._json(400, {"error": "bad request"})
+        # Your Mac mode (whole home folder, apps, screen) only from this Mac itself: never from the
+        # owner's other devices, whatever Tailscale says. (The public link never gets here at all.)
+        mac = req.get("root") == codetools.MAC_ROOT or self.path == "/code/mac-permissions"
+        if mac and (self.owner or self.public):
+            return self._json(403, {"error": "Your Mac mode only works on this Mac itself (http://localhost:%d)." % PORT})
         try:
+            if self.path == "/code/mac-permissions":
+                return self._json(200, mactools.permissions(ask=bool(req.get("ask"))))
+            if self.path == "/code/tool" and mac and req.get("name") in mactools.TOOLS:
+                out = mactools.call(req.get("name"), req.get("args"), req.get("dry_run", True))
+                return self._json(200, out if isinstance(out, dict) else {"result": out})
             if self.path == "/code/pick":
                 return self._json(200, {"root": codetools.pick_folder()})
             if self.path == "/code/new":

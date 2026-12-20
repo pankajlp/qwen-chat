@@ -45,7 +45,14 @@ class ServerRules(unittest.TestCase):
         cls.project = tempfile.mkdtemp(prefix="qc-test-")
         with open(os.path.join(cls.project, "hello.txt"), "w") as f:
             f.write("hi\n")
-        env = dict(os.environ, PORT=str(cls.port), PUBLIC_PORT=str(cls.pub), OWNER_PORT=str(cls.own),
+        # A throwaway home folder for Your Mac mode, with a fake key in .ssh
+        cls.home = os.path.realpath(tempfile.mkdtemp(prefix="qc-home-"))
+        os.makedirs(os.path.join(cls.home, ".ssh"))
+        os.makedirs(os.path.join(cls.home, "Documents"))
+        for rel, text in ((".ssh/id_rsa", "SECRET"), ("Documents/plan.txt", "the plan\n"), ("Documents/.env", "TOKEN=1")):
+            with open(os.path.join(cls.home, rel), "w") as f:
+                f.write(text)
+        env = dict(os.environ, HOME=cls.home, PORT=str(cls.port), PUBLIC_PORT=str(cls.pub), OWNER_PORT=str(cls.own),
                    OWNER_LOGIN=OWNER, OLLAMA_HOST="http://127.0.0.1:9", VOICE_PYTHON="/usr/bin/false")
         cls.proc = subprocess.Popen([sys.executable, "server.py", "--no-browser"], cwd=ROOT, env=env,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -103,6 +110,49 @@ class ServerRules(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertGreater(len(json.loads(out)["skills"]), 0)
         self.assertIn("error", json.loads(req(self.port, "/skills/file?name=pdf&path=../../server.py")[1]))
+
+
+    # ---- Your Mac mode (whole home folder, apps, screen): this Mac only
+    def mac(self, name, args=None, port=None, headers=None, dry_run=True):
+        body = {"root": ":mac", "name": name, "args": args or {}, "dry_run": dry_run}
+        status, out = req(port or self.port, "/code/tool", "POST", body, headers or self.tok())
+        return status, (json.loads(out) if out.startswith("{") else out)
+
+    def test_mac_mode_reads_home_but_not_keys(self):
+        status, out = self.mac("read_file", {"path": "Documents/plan.txt"})
+        self.assertEqual(status, 200)
+        self.assertIn("the plan", out["result"])
+        for path in (".ssh/id_rsa", "Documents/.env", "../../etc/passwd"):
+            self.assertIn("error", self.mac("read_file", {"path": path})[1], path)
+        self.assertNotIn(".ssh", self.mac("list_files", {"depth": 3})[1]["result"])
+
+    def test_mac_mode_changes_are_previewed(self):
+        status, out = self.mac("reminder_add", {"title": "Call the bank", "due": "2026-12-21 09:00"})
+        self.assertEqual(status, 200)
+        self.assertIn("Call the bank", out["preview"])
+        out = self.mac("move_to_trash", {"path": "Documents/plan.txt"})[1]
+        self.assertIn("plan.txt", out["preview"])
+        self.assertTrue(os.path.exists(os.path.join(self.home, "Documents/plan.txt")))  # dry run only
+
+    def test_mac_mode_needs_token(self):
+        self.assertEqual(self.mac("read_file", {"path": "Documents/plan.txt"}, headers={"Content-Type": "application/json"})[0], 403)
+        self.assertEqual(req(self.port, "/code/mac-permissions", "POST", {}, {"Content-Type": "application/json"})[0], 403)
+
+    def test_mac_mode_never_from_owner_devices_or_public(self):
+        own = self.tok({"Tailscale-User-Login": OWNER})
+        page = req(self.own, "/", headers={"Tailscale-User-Login": OWNER})[1]
+        own["X-Code-Token"] = re.search(r'name="code-token" content="([^"]+)"', page).group(1)
+        for port in (self.own, self.pub):
+            self.assertEqual(self.mac("read_file", {"path": "Documents/plan.txt"}, port=port, headers=own)[0], 403, port)
+            self.assertEqual(self.mac("system_info", port=port, headers=own)[0], 403, port)
+            self.assertEqual(req(port, "/code/mac-permissions", "POST", {}, own)[0], 403, port)
+        # a normal project folder still works from the owner's devices
+        body = {"root": self.project, "name": "read_file", "args": {"path": "hello.txt"}}
+        self.assertEqual(req(self.own, "/code/tool", "POST", body, own)[0], 200)
+
+    def test_plain_code_mode_still_refuses_home(self):
+        body = {"root": self.home, "name": "list_files", "args": {}}
+        self.assertIn("whole home folder", json.loads(req(self.port, "/code/tool", "POST", body, self.tok())[1])["error"])
 
     # ---- public link
     def test_public_page_has_no_token_even_with_spoofed_host(self):

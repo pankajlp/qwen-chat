@@ -68,6 +68,14 @@
       if (body?.stream === false) return json({ message: { content: 'Hello from the self-test model.' }, logprobs: [] });
       return ndjson([{ message: { content: 'Hello from ' } }, { message: { content: 'the self-test model.' } }, { done: true, eval_count: 6, eval_duration: 1e8 }]);
     }
+    if (u.startsWith('/code/mac-permissions')) return json({ built: true, accessibility: false, screen: false });
+    if (u.startsWith('/code/tool') && body?.root === ':mac') {
+      const n = body.name;
+      if (n === 'screenshot') return json({ result: 'Screenshot of the main screen (1280×800 pixels).', image: 'R0lGODlhAQABAAAAACw=' });
+      if (n === 'reminder_add') return json(body.dry_run ? { preview: `${body.args?.title}\nDue ${body.args?.due}` } : { result: `added the reminder "${body.args?.title}" to Reminders` });
+      if (n === 'reminders_list') return json({ result: '- Call the bank (due Mon 2026-12-21 09:00)  [Reminders]' });
+      return json({ result: 'ok' });
+    }
     if (u.startsWith('/code/tool')) return json(body?.dry_run ? { preview: `--- a/${body.args?.path}\n+++ b/${body.args?.path}\n+${body.args?.content || ''}` } : { result: 'done' });
     if (u.startsWith('/connectors/status') && fakeConn) return json(fakeConn);
     if (u.startsWith('/connectors/tool')) return json(body?.dry_run ? { preview: `To: ${body.args?.to}\nSubject: ${body.args?.subject}\n\n${body.args?.body}` } : { result: 'Sent' });
@@ -165,6 +173,44 @@
       assert(!calls.some((c) => c.url.startsWith('/code/tool') && c.body?.dry_run === false), 'the edit ran even though it was denied');
       assert(lastReply() === 'Okay, I left it.', `final reply was "${lastReply()}"`);
       assert(document.querySelector('details.tool.denied'), 'card not marked declined');
+    });
+
+    await test('Your Mac: screenshots reach the model, reminders ask every time, and Qwen checks its work', async () => {
+      const model = els.model.value, caps = modelCaps[model];
+      modelCaps[model] = ['completion', 'tools', 'vision'];
+      try {
+        newChat(); setCodeRoot(':mac');
+        assert(document.body.classList.contains('mac-mode'), 'Your Mac mode not shown');
+        await until(() => document.querySelector('#mac-perms'), 'the permissions note');
+        agentScript = [
+          { content: '', tool_calls: [{ function: { name: 'screenshot', arguments: {} } }] },
+          { content: '', tool_calls: [{ function: { name: 'reminder_add', arguments: { title: 'Call the bank', due: '2026-12-21 09:00' } } }] },
+          { content: 'Added it.' },
+          { content: '', tool_calls: [{ function: { name: 'reminders_list', arguments: {} } }] },
+          { content: 'Added the reminder and checked it is in Reminders.' },
+        ];
+        send('Look at my screen and remind me to call the bank tomorrow at 9');
+        const card = await until(() => document.querySelector('details.tool.ask'), 'the approval card');
+        assert(!card.querySelector('[data-approve="always"]'), 'a reminder offered "always allow"');
+        card.querySelector('[data-approve="once"]').click();
+        await finished();
+        const chatCalls = calls.filter((c) => c.url.startsWith('/api/chat') && c.body?.tools);
+        assert(chatCalls.some((c) => c.body.messages.some((m) => m.images?.length)), 'the screenshot never reached the model');
+        assert(chatCalls.some((c) => /have not checked the result/.test(String(c.body.messages.at(-1)?.content))), 'Qwen was not asked to check its work');
+        assert(lastReply().startsWith('Added the reminder and checked'), `final reply was "${lastReply()}"`);
+        assert(!JSON.stringify(current.messages).includes('R0lGOD'), 'the screenshot was stored with the chat');
+        assert(chatCalls.at(-1).body.tools.some((t) => t.function.name === 'ui_elements'), 'Mac tools not offered');
+      } finally { modelCaps[model] = caps; leaveCode(); }
+    });
+
+    await test('Code mode: Mac tools are not offered in a project folder', async () => {
+      newChat(); setCodeRoot('/tmp/qwen-selftest');
+      agentScript = [{ content: 'Nothing to do.' }];
+      send('Say hi');
+      await finished();
+      const c = calls.filter((x) => x.url.startsWith('/api/chat') && x.body?.tools).at(-1);
+      assert(c && !c.body.tools.some((t) => t.function.name === 'screenshot'), 'Mac tools offered in a project folder');
+      leaveCode();
     });
 
     await test('Accounts: emails need Send / Don\'t send, with no "always allow"', async () => {

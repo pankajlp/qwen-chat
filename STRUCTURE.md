@@ -17,7 +17,7 @@ runs at startup can only use things from the same or earlier files):
 | `js/answer-checks.js` | Auto routing, Verify (fact-checking), consistency, confidence highlights |
 | `js/jev.js` | Jev mode and calibration |
 | `js/chat.js` | Sending and generating replies; composer, theme, settings, startup |
-| `js/code-mode.js` | Code mode (project folder, tools, approvals) |
+| `js/code-mode.js` | Code mode (project folder, tools, approvals) and Your Mac mode (home folder, apps, calendar, screen) |
 | `js/connectors.js` | Google / Microsoft / X accounts (owner only) |
 | `js/skills.js` | `/name` skills |
 | `js/start.js` | Runs last; starts the self-test when the URL has `?selftest` |
@@ -27,7 +27,9 @@ runs at startup can only use things from the same or earlier files):
 | File | What it does |
 |---|---|
 | `server.py` | Serves the page; three listeners: this Mac (full), public link (chat only), owner's devices (Code mode, checked by Tailscale identity) |
-| `codetools.py` | Code mode tools, locked to the project folder |
+| `codetools.py` | Code mode tools, locked to the project folder (Your Mac mode: the home folder minus keys, passwords and logins) |
+| `mactools.py` | Your Mac mode: apps, Calendar, Reminders, Notes, clipboard, Shortcuts, screenshots, pressing and typing. This Mac's own listener only |
+| `bin/QwenHands.swift` | Qwen Hands, the small helper app that holds the macOS permissions for the screen, Calendar and Reminders. Build with `bin/build-hands.sh` |
 | `connectors.py` | OAuth sign-in and the Google / Microsoft / X tools; tokens in the macOS Keychain |
 | `skills.py` | Reads `skills/` (read-only) |
 | `ocr.py` | Reads scans and photos with the local vision model (Tesseract fallback) |
