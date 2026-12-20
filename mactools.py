@@ -105,10 +105,18 @@ def screenshot(_root=None):
 def _fmt_ui(r):
     lines = [f"App: {r['app']}" + (f" — window \"{r['window']}\"" if r.get("window") else ""),
              f"Focused: {r['focused']}" if r.get("focused") else "", ""]
+    prev = None
     for e in r["elements"]:
+        # A cell or button's own text comes back again as a StaticText right after it: skip the repeat
+        if e["role"] == "StaticText" and prev and e.get("value") and e["value"] == prev.get("label"):
+            prev = None
+            continue
+        prev = e
         s = f"[{e['id']}] {e['role']}"
         if e.get("label"):
             s += f" \"{e['label'][:100]}\""
+        else:
+            s += " (no label: use expect=\"\")"
         if e.get("value"):
             s += f" value=\"{e['value'][:120]}\""
         if e.get("disabled"):
@@ -124,8 +132,15 @@ def ui_elements(_root=None, app=""):
     return clip(_fmt_ui(hands("ui", {"app": app or ""})), 30_000)
 
 
+ROLES = {"Button", "TextField", "TextArea", "SearchField", "SecureTextField", "CheckBox", "RadioButton", "PopUpButton",
+         "MenuButton", "ComboBox", "Link", "Tab", "Slider", "Cell", "Row", "MenuItem", "StaticText", "Heading", "Image"}
+
+
 def _target(args):
-    return {"id": int(args.get("id")), "expect": str(args.get("expect") or ""), "app": args.get("app") or ""}
+    expect = str(args.get("expect") or "").strip().strip('"')
+    if expect in ROLES or expect.startswith("AX"):
+        expect = ""  # an unlabelled element: the model passed its role, which isn't a label to check
+    return {"id": int(args.get("id")), "expect": expect, "app": args.get("app") or ""}
 
 
 def press_element(_root=None, id=None, expect="", how="click", app="", dry_run=True):
@@ -135,7 +150,7 @@ def press_element(_root=None, id=None, expect="", how="click", app="", dry_run=T
     if dry_run:
         verb = {"click": "Press", "double": "Double-click", "right": "Right-click"}[how]
         return {"preview": f"{verb} [{id}] \"{expect}\"" + (f" in {app}" if app else ""), "summary": f"{verb} a button"}
-    return hands("press", {**_target({"id": id, "expect": expect, "app": app}), "how": how})["done"]
+    return hands("press", {**_target({"id": id, "expect": expect, "app": app}), "how": how})["done"].replace("click-clicked", "clicked")
 
 
 def fill_field(_root=None, id=None, expect="", text="", app="", dry_run=True):
