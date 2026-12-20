@@ -25,7 +25,8 @@ on your own machine.
   - It reads on its own. It asks before it changes, clicks or types anything.
   - It never deletes: things only go to the Trash.
   - Folders holding keys, passwords and logins are off limits.
-  - It works only on the Mac itself, never through the public or owner links.
+  - It works on the Mac itself and from your own devices through the owner link (where it asks
+    before every single action), never through the public link.
   - Using apps and the screen needs the helper app, Qwen Hands. Build it with `bin/build-hands.sh`,
     then turn it on in System Settings → Privacy & Security → Accessibility and → Screen &
     System Audio Recording.

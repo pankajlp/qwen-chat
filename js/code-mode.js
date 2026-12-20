@@ -146,6 +146,7 @@ function updateCodeUI() {
       ? 'Describe what to build. Qwen creates a new folder in ~/QwenProjects and asks before it writes files or runs commands.'
       : root === MAC
       ? 'Your Mac — Qwen can read your home folder (not keys or passwords), your calendar, reminders and notes, and use apps. It asks before it changes anything, clicks or types.'
+        + (REMOTE ? ' You are on another device, so it asks before every single action.' : '')
       : `Code mode in ${root} — Qwen reads files on its own and asks before it edits anything or runs a command.`;
     if (root === MAC) checkMacPermissions();
   } else updatePrivacyText();
@@ -438,7 +439,9 @@ async function codeTool(chat, st, paint, signal) {
 }
 // Approved one at a time even after "Always allow": trashing, adding to calendar/reminders/notes,
 // shortcuts, opening things, and every shell command in Your Mac mode (it runs in the home folder)
-const mustAskEach = (st, root) => ALWAYS_ASK.has(st.name) || (root === MAC && st.name === 'run_command');
+// From another device (the owner's Tailscale link), Your Mac mode asks before every action: no "always allow"
+const REMOTE = !['localhost', '127.0.0.1'].includes(location.hostname);
+const mustAskEach = (st, root) => ALWAYS_ASK.has(st.name) || (root === MAC && (st.name === 'run_command' || REMOTE));
 
 // Only the newest screenshot stays in the conversation (each one costs ~1-2k tokens of the window)
 function dropOldScreenshots(history) {

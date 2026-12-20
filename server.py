@@ -163,11 +163,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             req = json.loads(self.rfile.read(length) or b"{}")
         except (ValueError, json.JSONDecodeError):
             return self._json(400, {"error": "bad request"})
-        # Your Mac mode (whole home folder, apps, screen) only from this Mac itself: never from the
-        # owner's other devices, whatever Tailscale says. (The public link never gets here at all.)
+        # Your Mac mode (whole home folder, apps, screen): this Mac, and the owner's own Tailscale devices
+        # (identity checked in _local_host above). Never the public link. On the owner's devices the page
+        # asks before every single action (see mustAskEach in js/code-mode.js).
         mac = req.get("root") == codetools.MAC_ROOT or self.path == "/code/mac-permissions"
-        if mac and (self.owner or self.public):
-            return self._json(403, {"error": "Your Mac mode only works on this Mac itself (http://localhost:%d)." % PORT})
+        if mac and self.public:
+            return self._json(403, {"error": "Your Mac mode is not available on the public link."})
         try:
             if self.path == "/code/mac-permissions":
                 return self._json(200, mactools.permissions(ask=bool(req.get("ask"))))

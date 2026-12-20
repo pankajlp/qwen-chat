@@ -138,17 +138,23 @@ class ServerRules(unittest.TestCase):
         self.assertEqual(self.mac("read_file", {"path": "Documents/plan.txt"}, headers={"Content-Type": "application/json"})[0], 403)
         self.assertEqual(req(self.port, "/code/mac-permissions", "POST", {}, {"Content-Type": "application/json"})[0], 403)
 
-    def test_mac_mode_never_from_owner_devices_or_public(self):
+    def test_mac_mode_owner_devices_yes_public_never(self):
         own = self.tok({"Tailscale-User-Login": OWNER})
         page = req(self.own, "/", headers={"Tailscale-User-Login": OWNER})[1]
         own["X-Code-Token"] = re.search(r'name="code-token" content="([^"]+)"', page).group(1)
-        for port in (self.own, self.pub):
-            self.assertEqual(self.mac("read_file", {"path": "Documents/plan.txt"}, port=port, headers=own)[0], 403, port)
-            self.assertEqual(self.mac("system_info", port=port, headers=own)[0], 403, port)
-            self.assertEqual(req(port, "/code/mac-permissions", "POST", {}, own)[0], 403, port)
-        # a normal project folder still works from the owner's devices
-        body = {"root": self.project, "name": "read_file", "args": {"path": "hello.txt"}}
-        self.assertEqual(req(self.own, "/code/tool", "POST", body, own)[0], 200)
+        # the owner's own devices: allowed, still previewed, still no keys
+        status, out = self.mac("read_file", {"path": "Documents/plan.txt"}, port=self.own, headers=own)
+        self.assertEqual(status, 200)
+        self.assertIn("the plan", out["result"])
+        self.assertIn("preview", self.mac("reminder_add", {"title": "x"}, port=self.own, headers=own)[1])
+        self.assertIn("error", self.mac("read_file", {"path": ".ssh/id_rsa"}, port=self.own, headers=own)[1])
+        # someone else on the tailnet, or Funnel traffic claiming to be the owner: refused
+        for who in ({"Tailscale-User-Login": "someone@else.com"}, {"Tailscale-User-Login": OWNER, "Tailscale-Funnel-Request": "?1"}):
+            self.assertEqual(self.mac("read_file", {"path": "Documents/plan.txt"}, port=self.own, headers={**own, **who})[0], 403, who)
+        # the public link: never, even with the owner's headers and token
+        self.assertEqual(self.mac("read_file", {"path": "Documents/plan.txt"}, port=self.pub, headers=own)[0], 403)
+        self.assertEqual(self.mac("system_info", port=self.pub, headers=own)[0], 403)
+        self.assertEqual(req(self.pub, "/code/mac-permissions", "POST", {}, own)[0], 403)
 
     def test_plain_code_mode_still_refuses_home(self):
         body = {"root": self.home, "name": "list_files", "args": {}}
