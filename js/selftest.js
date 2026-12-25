@@ -74,6 +74,7 @@
       if (n === 'screenshot') return json({ result: 'Screenshot of the main screen (1280×800 pixels).', image: 'R0lGODlhAQABAAAAACw=' });
       if (n === 'reminder_add') return json(body.dry_run ? { preview: `${body.args?.title}\nDue ${body.args?.due}` } : { result: `added the reminder "${body.args?.title}" to Reminders` });
       if (n === 'reminders_list') return json({ result: '- Call the bank (due Mon 2026-12-21 09:00)  [Reminders]' });
+      if (n === 'browser_click') return json(body.dry_run ? { preview: `Click button "${body.args?.expect}" on shop.test`, risky: body.args?.expect === 'Place order' } : { result: `Clicked "${body.args?.expect}". Page: Shop` });
       return json({ result: 'ok' });
     }
     if (u.startsWith('/code/tool')) return json(body?.dry_run ? { preview: `--- a/${body.args?.path}\n+++ b/${body.args?.path}\n+${body.args?.content || ''}` } : { result: 'done' });
@@ -200,6 +201,26 @@
         assert(lastReply().startsWith('Added the reminder and checked'), `final reply was "${lastReply()}"`);
         assert(!JSON.stringify(current.messages).includes('R0lGOD'), 'the screenshot was stored with the chat');
         assert(chatCalls.at(-1).body.tools.some((t) => t.function.name === 'ui_elements'), 'Mac tools not offered');
+      } finally { modelCaps[model] = caps; leaveCode(); }
+    });
+
+    await test('Your Mac mode: browser clicks can be allowed for the chat, but ordering always asks', async () => {
+      const model = els.model.value, caps = modelCaps[model];
+      modelCaps[model] = ['completion', 'tools', 'vision'];
+      try {
+        newChat(); setCodeRoot(':mac');
+        const click = (expect, id) => ({ content: '', tool_calls: [{ function: { name: 'browser_click', arguments: { id, expect } } }] });
+        agentScript = [click('Next', 1), click('More', 2), click('Place order', 3), { content: 'You declined the order, so I stopped there.' }];
+        send('Look at the shop');
+        const first = await until(() => document.querySelector('details.tool.ask'), 'the first approval card');
+        first.querySelector('[data-approve="always"]').click();
+        const order = await until(() => [...document.querySelectorAll('details.tool.ask')].find((d) => d.textContent.includes('Place order')), 'the order approval card');
+        assert(!order.querySelector('[data-approve="always"]'), 'ordering offered "always allow"');
+        assert(!calls.some((c) => c.body?.name === 'browser_click' && c.body.args?.expect === 'Place order' && c.body.dry_run === false), 'it ordered without asking');
+        order.querySelector('[data-approve="deny"]').click();
+        await finished();
+        assert(!calls.some((c) => c.body?.name === 'browser_click' && c.body.args?.expect === 'Place order' && c.body.dry_run === false), 'it ordered after being declined');
+        assert(calls.some((c) => c.body?.name === 'browser_click' && c.body.args?.expect === 'More' && c.body.dry_run === false), '"always allow" did not carry to the next click');
       } finally { modelCaps[model] = caps; leaveCode(); }
     });
 

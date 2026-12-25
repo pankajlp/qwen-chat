@@ -59,6 +59,84 @@ def hands(command, args=None, timeout=60):
     return res
 
 
+# ---------- bringing the right app to the front ----------
+# Clicking "Allow" in Qwen Chat puts the browser in front, so an action meant for TextEdit would land in the
+# chat page. Every screen action therefore names its app (or uses the last one Qwen looked at), brings it
+# to the front, and stops if that didn't work.
+_state = {"app": "", "ui": {}, "ui_app": ""}
+CHAT_TITLES = re.compile(r"\bQwen Chat\b", re.I)
+
+
+def front_name():
+    """Name of the app in front (fast: no helper needed)."""
+    try:
+        asn = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, timeout=5).stdout.strip()
+        out = subprocess.run(["lsappinfo", "info", "-only", "name", asn], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    m = re.search(r'"([^"]+)"', out)
+    return m.group(1) if m else ""
+
+
+def _running(name):
+    """Find an open app by name -> (its real name, its bundle path), or None. Exact names win over partial ones."""
+    out = subprocess.run(["lsappinfo", "list"], capture_output=True, text=True, timeout=10).stdout
+    apps = []
+    for block in re.split(r"(?m)^\s*\d+\) ", out)[1:]:
+        n, path = re.match(r'"([^"]+)"', block), re.search(r'bundle path="([^"]+)"', block)
+        if n and path and 'type="Foreground"' in block:
+            apps.append((n.group(1), path.group(1)))
+    want = name.casefold().removesuffix(".app")
+    file_name = lambda a: os.path.basename(a[1]).casefold().removesuffix(".app")
+    return (next((a for a in apps if want in (a[0].casefold(), file_name(a))), None)
+            or next((a for a in apps if want in a[0].casefold() or want in file_name(a)), None))
+
+
+def bring_front(name):
+    """Bring an open app to the front and return its name; ToolError if it isn't open or won't come forward."""
+    if front_name() == "loginwindow":
+        raise ToolError("the Mac's screen is locked, so apps can't be used. Ask the user to unlock it, then try again. "
+                        "Files, commands and the browser_ tools still work.")
+    app = _running(name)
+    if not app:
+        raise ToolError(f"{name} is not open. Open it first (open_app).")
+    if front_name() == app[0]:
+        return app[0]
+    # LaunchServices can switch desktops and leave a full-screen app; the helper's own request can't
+    subprocess.run(["open", app[1]], capture_output=True, timeout=20)
+    end = time.time() + 6
+    while time.time() < end:
+        if front_name() == app[0]:
+            time.sleep(0.7)  # the desktop-switch animation: windows can't be read until it ends
+            return app[0]
+        time.sleep(0.1)
+    raise ToolError(f"couldn't bring {app[0]} to the front ({front_name() or 'another app'} is there), so nothing was done. "
+                    "Something may be waiting for the user, such as a dialog.")
+
+
+def _use(app):
+    """The app a screen action is for: the one named, else the last one Qwen looked at."""
+    name = str(app or "").strip() or _state["app"]
+    if not name:
+        raise ToolError("say which app this is for (app=...)")
+    _state["app"] = bring_front(name)
+    return _state["app"]
+
+
+def _not_the_chat(app):
+    """Never click or type into Qwen Chat itself (it could press its own Allow button)."""
+    r = hands("ui", {"app": app, "max": 1})
+    if CHAT_TITLES.search(r.get("window") or ""):
+        raise ToolError(f"the front window of {app} is this Qwen Chat page, which you must not control. "
+                        "For websites use the browser_ tools (browser_open, browser_read, browser_click).")
+
+
+# Buttons that send, buy or delete always ask, even after "always allow clicking"
+RISKY_LABEL = re.compile(r"\b(send|submit|post|publish|share|reply|buy|pay|purchase|order|checkout|subscribe|donate|transfer|"
+                         r"delete|remove|erase|discard|don.t save|empty|reset|uninstall|install|sign out|log out|quit|shut down|restart|"
+                         r"confirm|agree|accept|allow|authori[sz]e|approve)\b", re.I)
+
+
 def osa(source, timeout=60):
     return hands("applescript", {"source": source}, timeout).get("result", "")
 
@@ -77,7 +155,9 @@ def permissions(ask=False):
 
 # ---------- screen ----------
 
-def screenshot(_root=None):
+def screenshot(_root=None, app=""):
+    if app or _state["app"]:
+        _use(app)  # otherwise the picture shows Qwen Chat, not the app being worked on
     fd, png = tempfile.mkstemp(prefix="qwen-shot-", suffix=".png")
     os.close(fd)
     os.remove(png)
@@ -96,22 +176,25 @@ def screenshot(_root=None):
             if os.path.exists(x):
                 os.remove(x)
     sw, sh = r["screen"]["w"], r["screen"]["h"]
-    _last_shot.update(img_w=w, img_h=h, screen_w=sw, screen_h=sh)
+    _last_shot.update(app=r.get("front") or "", img_w=w, img_h=h, screen_w=sw, screen_h=sh)
     return {"result": f"Screenshot of the main screen ({w}×{h} pixels; the app in front is {r.get('front') or 'unknown'}). "
                       "It is attached to the next message. To act on it, prefer ui_elements + press_element; "
                       "click_at takes x,y on a 0-1000 scale across the screenshot (0,0 = top left, 1000,1000 = bottom right).", "image": b64}
 
 
-def _fmt_ui(r):
+def _fmt_ui(r, find=""):
     lines = [f"App: {r['app']}" + (f" — window \"{r['window']}\"" if r.get("window") else ""),
              f"Focused: {r['focused']}" if r.get("focused") else "", ""]
-    prev = None
+    prev, words, shown = None, str(find or "").casefold().split(), 0
+    size, cut = 0, 0
     for e in r["elements"]:
         # A cell or button's own text comes back again as a StaticText right after it: skip the repeat
         if e["role"] == "StaticText" and prev and e.get("value") and e["value"] == prev.get("label"):
             prev = None
             continue
         prev = e
+        if words and not all(w in f"{e['role']} {e.get('label') or ''} {e.get('value') or ''}".casefold() for w in words):
+            continue
         s = f"[{e['id']}] {e['role']}"
         if e.get("label"):
             s += f" \"{e['label'][:100]}\""
@@ -121,15 +204,37 @@ def _fmt_ui(r):
             s += f" value=\"{e['value'][:120]}\""
         if e.get("disabled"):
             s += " (disabled)"
+        if size > 10_000:  # the model gets at most 12,000 characters: say so rather than cut silently
+            cut += 1
+            continue
+        shown += 1
+        size += len(s) + 1
         lines.append(s)
+    if words and not shown:
+        lines.append(f"(nothing here matches \"{find}\"; call ui_elements without find to see everything)")
+    if cut or len(r["elements"]) >= 300:
+        lines.append(f"(this window has more than is shown{f': {cut} left out' if cut else ''}. Use find=\"word\" to search it, or scroll.)")
     if not r["elements"]:
         lines.append("(no buttons or fields found: the app may draw its own UI. Take a screenshot and use click_at.)")
     lines.append("\nUse press_element / fill_field with the [id] and its label as expect.")
     return "\n".join(x for x in lines if x is not None)
 
 
-def ui_elements(_root=None, app=""):
-    return clip(_fmt_ui(hands("ui", {"app": app or ""})), 30_000)
+def ui_elements(_root=None, app="", find=""):
+    if not app and not _state["app"]:
+        raise ToolError("say which app to look at (app=...); running_apps lists the open ones")
+    name = _use(app)
+    r = hands("ui", {"app": name})
+    if not r["elements"] and not r.get("window"):  # just opened, or a browser that builds its list on first use
+        time.sleep(1.2)
+        r = hands("ui", {"app": name})
+    if CHAT_TITLES.search(r.get("window") or ""):
+        raise ToolError(f"the front window of {name} is this Qwen Chat page, not a page to work in. "
+                        "For websites use the browser_ tools (browser_open, browser_read, browser_click).")
+    _state.update(ui={e["id"]: e for e in r["elements"]}, ui_app=name)
+    if not r["elements"] and not r.get("window"):
+        return f"App: {name}\n(it has no open window. Use choose_menu, for example File → New, or open_item to open a file with it.)"
+    return clip(_fmt_ui(r, find), 11_800)
 
 
 ROLES = {"Button", "TextField", "TextArea", "SearchField", "SecureTextField", "CheckBox", "RadioButton", "PopUpButton",
@@ -138,27 +243,76 @@ ROLES = {"Button", "TextField", "TextArea", "SearchField", "SecureTextField", "C
 
 def _target(args):
     expect = str(args.get("expect") or "").strip().strip('"')
+    m = re.fullmatch(r'(\w+) "?(.*?)"?', expect)
+    if m and m.group(1) in ROLES:  # the model copied the whole line: Button "1"
+        expect = m.group(2)
     if expect in ROLES or expect.startswith("AX"):
         expect = ""  # an unlabelled element: the model passed its role, which isn't a label to check
     return {"id": int(args.get("id")), "expect": expect, "app": args.get("app") or ""}
+
+
+def _describe(id, expect):
+    """What element `id` really is, from the last ui_elements, so the user approves the real thing."""
+    try:
+        e = _state["ui"].get(int(id))
+    except (TypeError, ValueError):
+        raise ToolError("id must be a number from ui_elements")
+    if not e:
+        raise ToolError(f"there is no element [{id}] in the last ui_elements; call ui_elements first")
+    label = e.get("label") or ""
+    want = _target({"id": id, "expect": expect})["expect"]
+    if want and want != label:
+        if want.casefold().strip(" .…") != label.casefold().strip(" .…"):
+            raise ToolError(f"element [{id}] is {e['role']} \"{label}\", not \"{expect}\". Check the ids in ui_elements.")
+    value = f" (now \"{e['value'][:60]}\")" if e.get("value") else ""
+    return label, f"{e['role']} \"{label}\"{value}" if label else f"{e['role']} with no name{value}, at {e['x']},{e['y']} on screen"
+
+
+def _find_again(id, app):
+    """The element the user approved, as it is on screen now. Ids shift when anything appears or goes away
+    (a Calculator press adds a line), so look it up again by role and name; stop if that is not certain."""
+    old = _state["ui"][int(id)]
+    r = hands("ui", {"app": app})
+    if CHAT_TITLES.search(r.get("window") or ""):
+        raise ToolError(f"the front window of {app} is this Qwen Chat page, which you must not control. For websites use the browser_ tools.")
+    key = lambda e: (e["role"], e.get("label") or "")
+    now = r["elements"]
+    at = lambda e: (e["x"], e["y"])
+    if old.get("label"):
+        same = [e for e in now if key(e) == key(old)]
+        if len(same) > 1:  # several with this name: only the one that has not moved
+            same = [e for e in same if at(e) == at(old)]
+    else:
+        same = [e for e in now if key(e) == key(old) and at(e) == at(old)]
+    if len(same) != 1:
+        raise ToolError(f"the screen changed and {old['role']} \"{old.get('label') or ''}\" can't be found for certain. Call ui_elements again.")
+    return same[0]["id"]
 
 
 def press_element(_root=None, id=None, expect="", how="click", app="", dry_run=True):
     if id is None:
         raise ToolError("give the element id from ui_elements")
     how = how if how in ("click", "double", "right") else "click"
+    label, what = _describe(id, expect)
+    app = app or _state["ui_app"]
     if dry_run:
         verb = {"click": "Press", "double": "Double-click", "right": "Right-click"}[how]
-        return {"preview": f"{verb} [{id}] \"{expect}\"" + (f" in {app}" if app else ""), "summary": f"{verb} a button"}
-    return hands("press", {**_target({"id": id, "expect": expect, "app": app}), "how": how})["done"].replace("click-clicked", "clicked")
+        return {"preview": f"{verb} {what} in {app}", "summary": f"{verb} a button", "risky": bool(RISKY_LABEL.search(label))}
+    app = _use(app)
+    return hands("press", {"id": _find_again(id, app), "expect": label, "app": app, "how": how})["done"].replace("click-clicked", "clicked")
 
 
 def fill_field(_root=None, id=None, expect="", text="", app="", dry_run=True):
     if id is None:
         raise ToolError("give the field id from ui_elements")
+    label, what = _describe(id, expect)
+    if _state["ui"][int(id)]["role"] == "SecureTextField":
+        raise ToolError("that is a password field: ask the user to type it themselves")
+    app = app or _state["ui_app"]
     if dry_run:
-        return {"preview": f"Fill [{id}] \"{expect}\" with:\n{text}", "summary": "Fill in a field"}
-    return hands("set_value", {**_target({"id": id, "expect": expect, "app": app}), "text": str(text)})["done"]
+        return {"preview": f"Fill {what} in {app} with:\n{text}", "summary": "Fill in a field"}
+    app = _use(app)
+    return hands("set_value", {"id": _find_again(id, app), "expect": label, "app": app, "text": str(text)})["done"]
 
 
 def click_at(_root=None, x=None, y=None, how="click", dry_run=True):
@@ -171,31 +325,57 @@ def click_at(_root=None, x=None, y=None, how="click", dry_run=True):
     x, y = min(max(float(x), 0), 1000), min(max(float(y), 0), 1000)
     sx, sy = x / 1000 * _last_shot["screen_w"], y / 1000 * _last_shot["screen_h"]
     how = how if how in ("click", "double", "right") else "click"
+    app = _last_shot.get("app") or ""
     if dry_run:
-        return {"preview": f"{how.capitalize()} at {int(x)},{int(y)} (of 1000) in the screenshot ≈ screen point {int(sx)},{int(sy)}", "summary": "Click on the screen"}
-    return hands("click", {"x": sx, "y": sy, "how": how})["done"]
+        return {"preview": f"{how.capitalize()} at {int(x)},{int(y)} (of 1000) in the screenshot of {app or 'the screen'} ≈ screen point {int(sx)},{int(sy)}", "summary": "Click on the screen"}
+    app = _use(app)
+    _not_the_chat(app)
+    return hands("click", {"x": sx, "y": sy, "how": how})["done"].replace("click-clicked", "clicked") + f" in {app}"
 
 
 def type_text(_root=None, text="", app="", dry_run=True):
     if not text:
         raise ToolError("nothing to type")
+    app = app or _state["app"]
+    if not app:
+        raise ToolError("say which app to type in (app=...)")
     if dry_run:
-        return {"preview": (f"In {app}:\n" if app else "") + str(text), "summary": "Type text"}
-    return hands("type", {"text": str(text), "app": app or ""})["done"]
+        return {"preview": f"In {app}:\n{text}", "summary": "Type text"}
+    app = _use(app)
+    _not_the_chat(app)
+    return hands("type", {"text": str(text), "app": app})["done"] + f" in {app}"
 
 
 def press_keys(_root=None, keys="", app="", dry_run=True):
     if not keys:
         raise ToolError("give keys, for example cmd+s or return")
+    app = app or _state["app"]
+    if not app:
+        raise ToolError("say which app to press the keys in (app=...)")
     if dry_run:
-        return {"preview": str(keys) + (f"  (in {app})" if app else ""), "summary": "Press keys"}
-    return hands("key", {"keys": str(keys), "app": app or ""})["done"]
+        combo = str(keys).lower().replace(" ", "").replace("command", "cmd").replace("backspace", "delete")
+        return {"preview": f"{keys}  (in {app})", "summary": "Press keys",
+                "risky": "cmd" in combo and combo.rsplit("+", 1)[-1] in ("q", "w", "delete", "return", "enter")}
+    app = _use(app)
+    _not_the_chat(app)
+    return hands("key", {"keys": str(keys), "app": app})["done"] + f" in {app}"
 
 
-def scroll(_root=None, down=0, right=0, dry_run=True):
+def scroll(_root=None, down=0, right=0, app="", dry_run=True):
+    app = app or _state["app"]
+    if not app:
+        raise ToolError("say which app to scroll in (app=...)")
+    down, right = int(down or 0), int(right or 0)
     if dry_run:
-        return {"preview": f"Scroll {'down' if int(down or 0) >= 0 else 'up'} {abs(int(down or 0))}" + (f", right {right}" if right else ""), "summary": "Scroll"}
-    return hands("scroll", {"down": int(down or 0), "right": int(right or 0)})["done"]
+        return {"preview": f"Scroll {'down' if down >= 0 else 'up'} {abs(down)}" + (f", right {right}" if right else "") + f" in {app}", "summary": "Scroll"}
+    app = _use(app)
+    args = {"down": down, "right": right}
+    # Scrolling goes to whatever is under the mouse, so point at the middle of the window's content first
+    els = [e for e in _state["ui"].values() if e["w"] > 1 and e["h"] > 1] if _state["ui_app"] == app else []
+    if els:
+        xs, ys = sorted(e["x"] for e in els), sorted(e["y"] for e in els)
+        args.update(x=float(xs[len(xs) // 2]), y=float(ys[len(ys) // 2]))
+    return hands("scroll", args)["done"] + f" in {app}"
 
 
 def choose_menu(_root=None, app="", path=None, dry_run=True):
@@ -203,9 +383,14 @@ def choose_menu(_root=None, app="", path=None, dry_run=True):
         path = [p.strip() for p in re.split(r"\s*(?:>|→|/)\s*", path) if p.strip()]
     if not path or len(path) < 2:
         raise ToolError('give the menu path, for example ["File", "Save"]')
+    path = [str(p) for p in path]
+    app = app or _state["app"]
+    if not app:
+        raise ToolError("say which app's menu (app=...)")
     if dry_run:
-        return {"preview": (f"{app}: " if app else "") + " → ".join(path), "summary": "Choose a menu item"}
-    return hands("menu", {"app": app or "", "path": [str(p) for p in path]})["done"]
+        return {"preview": f"{app}: " + " → ".join(path), "summary": "Choose a menu item", "risky": bool(RISKY_LABEL.search(path[-1]))}
+    app = _use(app)
+    return hands("menu", {"app": app, "path": [str(p) for p in path]})["done"]
 
 
 # ---------- Mac actions ----------
@@ -217,8 +402,13 @@ def open_app(_root=None, name=""):
     p = subprocess.run(["open", "-a", name], capture_output=True, text=True, timeout=30)
     if p.returncode:
         raise ToolError(f"couldn't open {name}: {p.stderr.strip() or 'no such app'}")
-    time.sleep(1.0)
-    return f"Opened {name} (it is now in front)"
+    end = time.time() + 10  # a cold start can take a while
+    while not _running(name) and time.time() < end:
+        time.sleep(0.2)
+    if not _running(name):
+        return f"Asked macOS to open {name}, but it hasn't appeared yet. Check with running_apps."
+    _state["app"] = bring_front(name)
+    return f"Opened {_state['app']} (it is now in front)"
 
 
 def open_item(_root=None, target="", app="", dry_run=True):
@@ -235,7 +425,11 @@ def open_item(_root=None, target="", app="", dry_run=True):
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
     if p.returncode:
         raise ToolError(p.stderr.strip() or "couldn't open it")
-    return f"Opened {target}"
+    time.sleep(1.0)
+    front = front_name()
+    if front:
+        _state["app"] = front
+    return f"Opened {target}" + (f" in {front}" if front else "")
 
 
 def running_apps(_root=None):

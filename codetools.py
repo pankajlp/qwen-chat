@@ -46,16 +46,25 @@ PRIVATE = (
     "Library/Application Support/Arc", "Library/Safari", "Library/Containers/com.apple.Safari",
     "Library/Group Containers/group.com.apple.notes", "Library/Application Support/AddressBook",
     "Library/Application Support/com.apple.TCC", "Library/Application Support/1Password",
+    "Library/Group Containers/2BUA8C4S2C.com.1password",
+    "Library/Application Support/Chromium", "Library/Application Support/Vivaldi", "Library/Application Support/com.operasoftware.Opera",
+    # Qwen Chat's own Tailscale identity and browser profile, and other AI apps' logins
+    "Library/Application Support/QwenChat", "Library/Application Support/Claude", "Library/Application Support/com.openai.chat",
+    ".claude.json", ".codex/auth.json", ".gemini/oauth_creds.json",
+    ".zsh_history", ".bash_history", ".zsh_sessions", ".python_history", ".psql_history",  # commands often hold secrets
 )
+_PRIVATE_FOLDED = tuple(p.casefold() for p in PRIVATE)
 PRIVATE_NAMES = re.compile(r"^(\.env(\..+)?|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?|.*\.(pem|key|p12|pfx|keychain-db|kdbx))$", re.I)
 
 
 def is_private(full):
     """True for paths Qwen must not touch in Your Mac mode."""
-    if not (full == HOME or full.startswith(HOME + os.sep)):
+    # Mac disks ignore upper/lower case, so ".SSH" opens ".ssh": compare without case
+    low, home = full.casefold(), HOME.casefold()
+    if not (low == home or low.startswith(home + os.sep)):
         return False
-    relp = os.path.relpath(full, HOME)
-    for p in PRIVATE:
+    relp = os.path.relpath(low, home)
+    for p in _PRIVATE_FOLDED:
         if relp == p or relp.startswith(p + os.sep):
             return True
     name = os.path.basename(full)

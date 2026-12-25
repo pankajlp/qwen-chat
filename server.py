@@ -16,6 +16,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
+import browser
 import codetools
 import connectors
 import mactools
@@ -172,6 +173,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         try:
             if self.path == "/code/mac-permissions":
                 return self._json(200, mactools.permissions(ask=bool(req.get("ask"))))
+            if self.path == "/code/tool" and mac and req.get("name") in browser.TOOLS:
+                out = browser.call(req.get("name"), req.get("args"), req.get("dry_run", True))
+                return self._json(200, out if isinstance(out, dict) else {"result": out})
             if self.path == "/code/tool" and mac and req.get("name") in mactools.TOOLS:
                 out = mactools.call(req.get("name"), req.get("args"), req.get("dry_run", True))
                 return self._json(200, out if isinstance(out, dict) else {"result": out})

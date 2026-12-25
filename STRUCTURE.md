@@ -28,7 +28,8 @@ runs at startup can only use things from the same or earlier files):
 |---|---|
 | `server.py` | Serves the page; three listeners: this Mac (full), public link (chat only), owner's devices (Code mode, checked by Tailscale identity) |
 | `codetools.py` | Code mode tools, locked to the project folder (Your Mac mode: the home folder minus keys, passwords and logins) |
-| `mactools.py` | Your Mac mode: apps, Calendar, Reminders, Notes, clipboard, Shortcuts, screenshots, pressing and typing. This Mac's own listener only |
+| `mactools.py` | Your Mac mode: apps, Calendar, Reminders, Notes, clipboard, Shortcuts, screenshots, pressing and typing. This Mac and the owner's devices, never the public link |
+| `browser.py` | Your Mac mode: Qwen's own browser window (open, read, click, fill in), driven over a private pipe |
 | `bin/QwenHands.swift` | Qwen Hands, the small helper app that holds the macOS permissions for the screen, Calendar and Reminders. Build with `bin/build-hands.sh` |
 | `connectors.py` | OAuth sign-in and the Google / Microsoft / X tools; tokens in the macOS Keychain |
 | `skills.py` | Reads `skills/` (read-only) |

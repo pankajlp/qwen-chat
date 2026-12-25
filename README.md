@@ -22,6 +22,11 @@ on your own machine.
   approval.
 - **Your Mac mode** (in the Code menu): Qwen works across your home folder, apps, Calendar,
   Reminders, Notes, clipboard and Shortcuts. It can also see the screen and press buttons or type.
+  - It can work on websites in its own browser window (`browser.py`): open pages, follow links,
+    search, and fill in forms. That browser has a separate, empty profile, so it never sees your own
+    browser's tabs or logins, and it can't reach this Mac's or your network's private addresses.
+    Passwords, card numbers and codes are for you to type. It needs a Chromium-type browser.
+  - Buttons that look like sending, buying, deleting or submitting ask every time.
   - It reads on its own. It asks before it changes, clicks or types anything.
   - It never deletes: things only go to the Trash.
   - Folders holding keys, passwords and logins are off limits.
