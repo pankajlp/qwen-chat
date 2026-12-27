@@ -249,6 +249,7 @@ select { font: inherit; color: var(--text); background: transparent; border: 0; 
 #send:hover { background: var(--accent-hover); }
 #send:disabled { background: var(--hover); color: var(--muted); cursor: default; }
 #mic.busy { color: var(--accent); }
+body:not(.code-mode) .code-only { display: none; }
 body.code-mode :is(.chat-only, #auto-btn, #web-btn, #verify-btn, #jev-toggle, #acct-btn, #talk-btn) { display: none; }
 .no-code :is(#acct-btn, #profile-connectors) { display: none !important; }
 .disclaimer { text-align: center; font-size: 12.5px; color: var(--muted); padding-top: 9px; }
@@ -261,12 +262,12 @@ body.code-mode :is(.chat-only, #auto-btn, #web-btn, #verify-btn, #jev-toggle, #a
   #model { max-width: 88px; padding: 7px 4px; }
   .composer-row .icon-btn { padding: 9px; }
   #code-btn { padding: 7px 6px; }
-  body.has-chat.code-mode #tools-btn { display: none; }  /* only "Think longer" is in it here; set it on the start screen */
+  body.has-chat.code-mode #tools-btn { display: none; }  /* set these on the start screen */
 }
 
 /* Recording and transcribing take over the row */
 .rec { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; color: var(--muted); }
-.composer.recording :is(#add-btn, #tools-btn, #code-btn, #model, #mic, #voice-status) { display: none; }
+.composer.recording :is(#add-btn, #tools-btn, #code-btn, #model, #improve, #mic, #voice-status) { display: none; }
 .composer.talking :is(#mic, #talk-btn) { display: none; }
 .rec-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--bad); animation: pulse 1.2s ease-in-out infinite; }
 #rec-time { font-variant-numeric: tabular-nums; color: var(--text); min-width: 32px; }

@@ -201,3 +201,20 @@ details.tool pre.conn-preview { white-space: pre-wrap; font-family: inherit; fon
 #slash-pop b { font-family: "JetBrains Mono", ui-monospace, monospace; font-weight: 500; white-space: nowrap; }
 #slash-pop span { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conn-state.again { color: var(--ask); }
+/* ---------- Helpers: improve my message, plan approval, separate check ---------- */
+#improve:disabled { opacity: .4; cursor: default; }
+#improve[aria-busy="true"] { color: var(--accent); }
+#input:read-only { opacity: .55; }
+#improve-note { display: flex; align-items: center; gap: 10px; padding: 2px 6px 6px; font-size: 13.5px; color: var(--muted); }
+#improve-note[hidden] { display: none; }
+#improve-note button { color: var(--accent); font-size: inherit; font-weight: 500; padding: 4px 6px; border-radius: 6px; }
+#improve-note button:hover { background: var(--hover); }
+.plan-edit { width: 100%; box-sizing: border-box; margin-top: 4px; padding: 10px 12px; font: 14px/1.6 var(--font); color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 10px; resize: vertical; }
+.plan-edit:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.plan-hint { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+.checked { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; font-size: 14px; line-height: 1.5; color: var(--muted); }
+.checked svg { width: 16px; height: 16px; flex: none; margin-top: 3px; color: var(--ok); }
+.checked.open { color: var(--text); }
+.checked.open svg { color: var(--ask); }
+.checked ul { margin: 4px 0 0; padding-left: 18px; }
+@media (max-width: 520px) { body.code-mode #tools-label { display: none; } }  /* no room for it beside the model name */

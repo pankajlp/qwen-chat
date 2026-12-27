@@ -19,6 +19,8 @@ on your own machine.
   `mlx_whisper`, or in the browser with Whisper/ONNX as a fallback.
 - **Memory:** facts the model remembers about you, stored in your browser and used in every kind of chat.
 - **Earlier chats:** mention something from before and the model finds it in your saved chats and names the one it used (searched by meaning with Ollama's `nomic-embed-text` if installed, otherwise by words). Can be turned off.
+- **Improve my message:** the wand in the message box rewrites a rough draft clearly, keeping your names, numbers and dates. You can undo it, and nothing is sent.
+- **Plan first, check after:** in project and Your Mac chats you approve or change the plan before work starts, and a separate check looks for mistakes at the end. Both can be turned off.
 - **Long chats:** the older part is kept as notes, with exact passages looked up when needed, so long chats stay within the memory of your computer.
 - **Three places to work**, chosen on the start screen or under the message box: **Chat**, **Your Mac**
   and a **project folder**. When a task is done, its steps fold away and the answer stays in view.

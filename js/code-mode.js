@@ -505,9 +505,15 @@ async function codePlanFirst(chat, msg, paint, signal) {
     }, signal);
     const steps = (JSON.parse(j.message?.content || '{}').steps || []).map((x) => String(x?.step ?? x).trim()).filter(Boolean).slice(0, 10);
     if (steps.length >= 2) {
-      const plan = steps.map((step, k) => ({ step: step.slice(0, 200), status: k === 0 ? 'in_progress' : 'pending' }));
+      let plan = steps.map((step, k) => ({ step: step.slice(0, 200), status: k === 0 ? 'in_progress' : 'pending' }));
+      const st = { type: 'tool', name: 'update_plan', args: {}, plan, status: 'done' };
+      msg.steps.push(st);
+      if (planOn()) {
+        awake(); delete msg.planning;
+        plan = await approvePlan(st, plan, paint, signal);
+        if (!plan) return 'cancelled';
+      }
       chat.code.plan = plan; save();
-      msg.steps.push({ type: 'tool', name: 'update_plan', args: {}, plan, status: 'done' });
     }
   } catch (err) { if (err.name === 'AbortError') throw err; }
   finally { awake(); }
@@ -520,7 +526,7 @@ async function generateCode({ branches, prev } = {}) {
   const div = addMessage({ role: 'assistant', content: '' });
   controller = new AbortController();
   const signal = controller.signal;
-  startRun(chat, div);
+  startRun(chat, div); liveRun.msg = msg;
   setSendState();
   const paint = () => { if (current === chat && div._msg !== msg) {  // a late repaint must not undo the finished view
     renderCode(div, msg, true); scrollDown(); } };
@@ -545,14 +551,15 @@ async function generateCode({ branches, prev } = {}) {
     if (msg.error) throw new Error(msg.error);
     const caps = modelCaps[els.model.value];
     if (caps && !caps.includes('tools')) throw new Error(`${modelLabel(els.model.value)} can only chat; it can't work with files or apps. Pick another model next to the Send button, then try again.`);
-    await codePlanFirst(chat, msg, paint, signal);
+    const cancelled = await codePlanFirst(chat, msg, paint, signal) === 'cancelled';
     const tools = chat.code.root === MAC ? [...CODE_TOOLS, ...MAC_TOOLS, ...SKILL_TOOLS] : [...CODE_TOOLS, ...SKILL_TOOLS];
-    let finished = false, lastKey = '', repeats = 0, checked = false;
+    let finished = cancelled, lastKey = '', repeats = 0, checked = false;
+    if (cancelled) msg.content = PLAN_CANCELLED;
     for (let i = 0; i < CODE_MAX_STEPS && !finished; i++) {
       trimCodeHistory(history);
       if (chat.code.plan?.length) {
         const plan = chat.code.plan.map((x) => `- [${x.status === 'done' ? 'x' : x.status === 'in_progress' ? '>' : ' '}] ${x.step}`).join('\n');
-        history[0] = { role: 'system', content: codeSystemPrompt(chat.code.root) + skillPart + `\n\nYour current plan (update it with update_plan as you go):\n${plan}` };
+        history[0] = { role: 'system', content: codeSystemPrompt(chat.code.root) + skillPart + `\n\nYour current plan (update it with update_plan as you go):\n${plan}${planRule(msg)}` };
       }
       dropOldScreenshots(history);
       const refused = saidNo(msg);
@@ -563,6 +570,13 @@ async function generateCode({ branches, prev } = {}) {
         if (nudge) {  // once per reply
           checked = true; msg.checked = true;
           const am = { role: 'assistant', content: turn.content || '(done)' }, um = { role: 'user', content: nudge };
+          history.push(am, um); msg.trail.push(am, um);
+          continue;
+        }
+        const report = await separateCheck(chat, msg, turn.content, paint, signal);
+        if (report) {
+          checked = false;  // the fixes are looked at again too
+          const am = { role: 'assistant', content: turn.content || '(done)' }, um = { role: 'user', content: report };
           history.push(am, um); msg.trail.push(am, um);
           continue;
         }
@@ -602,7 +616,7 @@ async function generateCode({ branches, prev } = {}) {
     if (err.name !== 'AbortError') msg.error = err.message;
   }
   msg.secs = Math.round((Date.now() - started) / 1000);
-  for (const st of msg.steps) { delete st._resolve; delete st.image; if (st.status === 'running' || st.status === 'ask') st.status = 'stopped'; if (st.result) st.result = String(st.result).slice(0, 6000); }
+  for (const st of msg.steps) { delete st._resolve; delete st.draft; delete st.editing; delete st.image; if (st.status === 'running' || st.status === 'ask') st.status = 'stopped'; if (st.result) st.result = String(st.result).slice(0, 6000); }
   for (const t of msg.trail) if (t.role === 'tool') t.content = t.content.slice(0, 6000);  // keep storage small
   if (!msg.content && !msg.error) msg.content = signal.aborted ? '*(stopped)*' : '';
   if (branches) { msg.branches = branches; msg.branch = branches.length - 1; }
@@ -718,6 +732,7 @@ function toolTitle(st) {
     case 'browser_screenshot': return 'Look at the page';
     case 'screenshot': return 'Take a screenshot';
     case 'update_plan': { const p = st.plan || []; return `Plan: ${p.filter((x) => x.status === 'done').length} of ${p.length} done`; }
+    case 'checker': return st.status === 'running' ? 'Checking the finished work separately' : st.status === 'done' ? `Separate check: ${st.problems?.length ? `${st.problems.length} problem${st.problems.length === 1 ? '' : 's'} found` : 'nothing wrong found'}` : 'Separate check';
     case 'use_skill': return `Use the ${c(a.name)} skill`;
     case 'read_skill_file': return `Read ${c(a.path)} from the ${c(a.name)} skill`;
     case 'gmail_search': return `Search Gmail${a.query ? ' for ' + c(a.query) : ''}`;
@@ -774,7 +789,7 @@ function toolCard(st, i, open) {
   const ask = st.status === 'ask', conn = CONN_WRITE.has(st.name);
   const state = { running: '<span class="spinner"></span>', done: ICONS.check, error: 'Didn’t work', denied: 'You said no', ask: 'Needs your OK', stopped: 'Stopped' }[st.status] || '';
   let body = '';
-  if (st.plan) body += `<ul class="plan">${st.plan.map((x) => `<li class="${x.status}">${esc(x.step)}</li>`).join('')}</ul>`;
+  if (st.plan && !ask) body += `<ul class="plan">${st.plan.map((x) => `<li class="${x.status}">${esc(x.step)}</li>`).join('')}</ul>`;
   if (st.preview && conn) body += `<pre class="conn-preview">${esc(st.preview)}</pre>`;
   else if (st.preview && ask && saysSame(st.preview, toolTitle(st))) body += ''; // the question already says it all
   else if (st.preview && (st.name === 'download_file' || !['write_file', 'edit_file', 'run_command'].includes(st.name))) body += `<pre>${esc(st.preview)}</pre>`;
@@ -783,7 +798,8 @@ function toolCard(st, i, open) {
   if (st.name === 'run_command' && ask) body += `<pre>${esc(String(st.args?.command || ''))}</pre>`;
   if (st.result && (!['edit_file', 'write_file', 'update_plan'].includes(st.name) || st.status === 'error')) body += `<pre>${esc(String(st.result))}</pre>`;
   let title = toolTitle(st);
-  if (ask) {
+  if (ask && st.plan) { title = 'Start with this plan?'; body = planAskBody(st, i); }
+  else if (ask) {
     // Sending, inviting or posting: always the owner's explicit call, never "always allow"
     const [what, verb] = conn ? CONN_ASK[st.name] : [askText(st), 'Allow'];
     const kind = CODE_APPROVAL[st.name];
@@ -827,6 +843,7 @@ function renderCode(div, m, live) {
   if (!live && changed.length) html += `<p class="changed">Files changed: ${changed.map((p) => `<code>${esc(p)}</code>`).join(' ')}</p>`;
   // An expired sign-in can only be fixed by the owner: put the way to do it right under the answer
   if (!live && did.some((s) => s.status === 'error' && /sign-in has expired/.test(s.result || ''))) html += '<p class="sign-in-again"><button type="button" class="btn primary">Open Connected accounts</button></p>';
+  if (!live) html += checkerLine(m);
   if (!live && hasMemoryLine(m)) html += memoryLine(m);
   if (m.rescued) html += `<div class="jev-note rescue-note">${RESCUE_NOTE}</div>`;
   if (m.error) html += `<div class="content error">⚠ ${esc(m.error)}</div>`;

@@ -73,7 +73,7 @@ $('#chips').onclick = (e) => {
 function updateToolsLabel() {
   const on = (id) => { const b = $(id); return !b.hidden && b.getAttribute('aria-pressed') === 'true'; };
   const parts = document.body.classList.contains('code-mode')
-    ? [on('#think-toggle') ? 'Think longer' : 'Quick']
+    ? [on('#think-toggle') && 'Think longer', on('#plan-toggle') && 'Plan first', on('#checker-toggle') && 'Check'].filter(Boolean)
     : [...(on('#auto-btn') ? ['Auto'] : [on('#web-btn') && 'Search', on('#verify-btn') && 'Check facts', on('#think-toggle') && 'Think longer'].filter(Boolean)),
       on('#jev-toggle') && 'Odds', on('#acct-btn') && 'Accounts'].filter(Boolean);
   const text = parts.join(', ') || 'Quick';

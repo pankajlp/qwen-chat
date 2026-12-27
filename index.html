@@ -38,6 +38,8 @@
   <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M5 21h14"/></symbol>
   <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol>
   <symbol id="i-clip" viewBox="0 0 24 24"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 01-7.8-7.8l8.6-8.6a3.7 3.7 0 015.2 5.2l-8.6 8.6a1.8 1.8 0 01-2.6-2.6L15 7.3"/></symbol>
+  <symbol id="i-improve" viewBox="0 0 24 24"><path d="M4 20l10-10M14 10l2-2a1.4 1.4 0 012 2l-2 2M12 8l4 4"/><path d="M7 3v4M5 5h4M19 15v4M17 17h4"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 6l1.5 1.5L8 5M4 13l1.5 1.5L8 12M12 6.5h8M12 13.5h8M12 19.5h8M5 19.5h1"/></symbol>
   <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></symbol>
   <symbol id="i-talk" viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0116 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></symbol>
   <symbol id="i-auto" viewBox="0 0 24 24"><path d="M4 12h3l3-7 4 14 3-7h3"/></symbol>
@@ -128,6 +130,7 @@
     <div class="composer">
       <div id="attachments"></div>
       <textarea id="input" rows="1" placeholder="Ask anything" aria-label="Message" autofocus></textarea>
+      <div id="improve-note" role="status" hidden><span></span><button type="button"></button></div>
       <div class="composer-row">
         <div class="composer-left">
           <button type="button" class="icon-btn" id="add-btn" title="Add files, use a skill, or talk" aria-label="Add files, use a skill, or talk" aria-haspopup="true"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
@@ -162,6 +165,7 @@
         </div>
         <div class="composer-right">
           <select id="model" title="Which Qwen model answers" aria-label="Model"></select>
+          <button type="button" class="icon-btn" id="improve" title="Improve my message (nothing is sent)" aria-label="Improve my message" disabled><svg class="i" aria-hidden="true"><use href="#i-improve"/></svg></button>
           <button type="button" class="icon-btn" id="mic" title="Speak instead of typing" aria-label="Speak instead of typing"><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg></button>
           <button id="send" title="Send" aria-label="Send" disabled></button>
         </div>
@@ -186,6 +190,8 @@
             <button type="button" class="opt" id="web-btn" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-globe"/></svg><span><b>Search the web</b><small>On DuckDuckGo, with sources</small></span><i class="switch"></i></button>
             <button type="button" class="opt" id="verify-btn" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg><span><b>Check facts</b><small>Checks each claim. Slower</small></span><i class="switch"></i></button>
             <button type="button" class="opt" id="think-toggle" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg><span><b>Think longer</b><small>For hard problems. Slower</small></span><i class="switch"></i></button>
+            <button type="button" class="opt code-only" id="plan-toggle" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg><span><b>Show me the plan first</b><small>You can change it before Qwen starts</small></span><i class="switch"></i></button>
+            <button type="button" class="opt code-only" id="checker-toggle" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg><span><b>Check the finished work</b><small>A separate check, then fixes. Slower</small></span><i class="switch"></i></button>
             <button type="button" class="opt" id="jev-toggle" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-odds"/></svg><span><b>Show the odds</b><small>For choices: how likely each option is</small></span><i class="switch"></i></button>
             <button type="button" class="opt" id="acct-btn" aria-pressed="false" hidden><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg><span><b>Use my accounts</b><small>Reads your connected email and calendar</small></span><i class="switch"></i></button>
       </div>
@@ -286,6 +292,7 @@
 <script src="js/jev.js"></script>
 <script src="js/chat.js"></script>
 <script src="js/code-mode.js"></script>
+<script src="js/helpers.js"></script>
 <script src="js/connectors.js"></script>
 <script src="js/skills.js"></script>
 <script src="js/home.js"></script>

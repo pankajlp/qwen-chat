@@ -30,11 +30,12 @@
   const savedSettings = JSON.parse(JSON.stringify(settings));
   const realFetch = window.fetch;
   chats = []; current = null; renderList();
-  Object.assign(settings, { auto: false, verify: false, web: false, memory: false, think: false, jev: false, accounts: false, pastChats: false, skillsOff: [] });
+  Object.assign(settings, { auto: false, verify: false, web: false, memory: false, think: false, jev: false, accounts: false, pastChats: false, planApproval: false, checker: false, skillsOff: [] });
 
   // ---- fake model and server
   const calls = [];
   let agentScript = [];  // replies for model turns that offer tools, in order
+  let improveReplies = [], checkerReplies = [], planReply = null;  // for the three helpers
   let fakeConn = null;   // fake /connectors/status reply, when set
   const enc = new TextEncoder();
   const ndjson = (objs) => new Response(new ReadableStream({ start(c) { for (const o of objs) c.enqueue(enc.encode(JSON.stringify(o) + '\n')); c.close(); } }), { headers: { 'Content-Type': 'application/x-ndjson' } });
@@ -64,6 +65,10 @@
         return ndjson([{ message: { thinking: 'Step 1… step 2… so the total is 42' } }, { done: true, done_reason: 'length', eval_count: 16000, eval_duration: 1e9 }]);
       if (body?.stream && lastText.includes('ran out of thinking time'))
         return ndjson([{ message: { content: 'From the work so far, the answer is 42.' } }, { done: true, done_reason: 'stop', eval_count: 9, eval_duration: 1e8 }]);
+      const sys = String(body?.messages?.[0]?.content || '');
+      if (improveReplies.length && sys === IMPROVE_PROMPT) return json({ message: { content: improveReplies.shift() } });
+      if (checkerReplies.length && sys === CHECKER_PROMPT) return json({ message: { content: JSON.stringify(checkerReplies.shift()) } });
+      if (planReply && sys.startsWith('You plan coding')) return json({ message: { content: JSON.stringify({ steps: planReply }) } });
       if ((body?.tools?.length || body?.messages?.some((m) => m.role === 'tool')) && agentScript.length) return ndjson([{ message: agentScript.shift() }, { done: true, eval_count: 5, eval_duration: 1e8 }]);
       if (body?.stream === false) return json({ message: { content: 'Hello from the self-test model.' }, logprobs: [] });
       return ndjson([{ message: { content: 'Hello from ' } }, { message: { content: 'the self-test model.' } }, { done: true, eval_count: 6, eval_duration: 1e8 }]);
@@ -549,6 +554,89 @@
     });
     await test('A stray </think> in a reply is dropped', async () => {
       assert(endThinkTag('Canberra.\n</think>\n\nIt is Canberra.') === 'It is Canberra.' && endThinkTag('Canberra.\n</think>') === 'Canberra.' && endThinkTag('plain') === 'plain', 'the tag was kept');
+    });
+
+    await test('Improve my message: replaces the draft, can be undone, and sends nothing', async () => {
+      newChat(); els.input.value = 'plz book tabel for 4 on jan 12'; autosize();
+      assert(!$('#improve').disabled, 'the button is off although there is a draft');
+      improveReplies = ['{"message": "Please book a table for 4 on the 12th."}', '{"message": "Please book a table for 4 on 12 January."}'];
+      $('#improve').click();
+      assert(els.input.readOnly && !$('#improve-note').hidden, 'nothing shows that it is working');
+      await until(() => !improving.job, 'the rewrite');
+      assert(els.input.value === 'Please book a table for 4 on 12 January.', `it kept a rewrite that lost the month: ${els.input.value}`);
+      assert(!current && !els.input.readOnly, 'it was sent, or the box stayed locked');
+      $('#improve-note button').click();
+      assert(els.input.value === 'plz book tabel for 4 on jan 12', 'Undo did not bring the draft back');
+      improveReplies = ['{"message": "Book a table."}', 'not json'];
+      $('#improve').click(); await until(() => !improving.job, 'the second rewrite');
+      assert(els.input.value === 'plz book tabel for 4 on jan 12', 'a rewrite that lost details was used');
+      improveReplies = [];
+      els.input.value = ''; autosize();
+      assert($('#improve').disabled && $('#improve-note').hidden, 'the note or button stayed on with an empty box');
+    });
+    const planned = ['Make the page', 'Test the page', 'Write a summary'];
+    await test('Plan first: nothing starts until you agree, and your changes to the plan are used', async () => {
+      settings.planApproval = true; planReply = planned;
+      newChat(); setCodeRoot('/tmp/qwen-selftest');
+      const n = calls.length;
+      agentScript = [{ content: 'All done.' }];
+      send('Please build a small web page for my shop and test it');
+      const card = await until(() => document.querySelector('.tool.ask'), 'the plan');
+      assert(card.textContent.includes('Start with this plan?') && card.querySelectorAll('li').length === 3, 'the plan is not shown');
+      await sleep(60);
+      assert(!calls.slice(n).some((c) => c.body?.tools?.length), 'work started before the OK');
+      card.querySelector('[data-approve="edit"]').click(); await sleep(30);
+      const box = document.querySelector('.plan-edit');
+      box.value = '1. Make the page\n- Use blue\n'; box.dispatchEvent(new Event('input', { bubbles: true }));
+      const id = current.id; newChat(); openChat(id);  // looking at another chat must not lose the changes
+      assert(document.querySelector('.plan-edit')?.value.includes('Use blue'), 'the changes were lost');
+      document.querySelector('.tool.ask [data-approve="once"]').click();
+      await finished();
+      assert(current.code.plan.map((x) => x.step).join('|') === 'Make the page|Use blue', `plan used: ${JSON.stringify(current.code.plan)}`);
+      const sys = calls.filter((c) => c.body?.tools?.length).at(-1).body.messages[0].content;
+      assert(sys.includes('Use blue') && sys.includes('approved this plan') && !sys.includes('Test the page'), 'the model was not given the approved plan');
+      assert(!current.messages.at(-1).steps.some((x) => 'draft' in x), 'leftovers were saved');
+    });
+    await test('Plan first: Cancel stops everything, and turned off it does not ask', async () => {
+      newChat(); setCodeRoot('/tmp/qwen-selftest');
+      let n = calls.length;
+      send('Please build a small web page for my shop and test it');
+      (await until(() => document.querySelector('.tool.ask'), 'the plan')).querySelector('[data-approve="deny"]').click();
+      await finished();
+      assert(lastReply() === PLAN_CANCELLED && !calls.slice(n).some((c) => c.body?.tools?.length), 'something ran after Cancel');
+      settings.planApproval = false; n = calls.length;
+      newChat(); setCodeRoot('/tmp/qwen-selftest'); agentScript = [{ content: 'Done.' }, { content: 'Done.' }];
+      send('Please build a small web page for my shop and test it'); await finished();
+      assert(calls.slice(n).some((c) => c.body?.tools?.length) && lastReply() === 'Done.', 'it did not go straight to work');
+      planReply = null;
+    });
+    await test('Separate check: a problem goes back to be fixed, is checked again, and what is left is shown', async () => {
+      settings.checker = true;
+      const write = (content) => ({ content: '', tool_calls: [{ function: { name: 'write_file', arguments: { path: 'c.txt', content } } }] });
+      const look = { content: '', tool_calls: [{ function: { name: 'read_file', arguments: { path: 'c.txt' } } }] };
+      const verdict = (p) => ({ requirements: [{ requirement: 'c.txt says hello', evidence: 'line 1', result: 'met' }], defects: p ? [{ where: 'c.txt', example: 'line 1', problem: p, certain: true }, { where: 'c.txt', example: '', problem: 'just a hunch', certain: false }] : [] });
+      const run = async (verdicts) => {
+        newChat(); setCodeRoot('/tmp/qwen-selftest'); current = null; codeDraft = '/tmp/qwen-selftest';
+        checkerReplies = verdicts;
+        agentScript = [write('helo'), look, { content: 'Made it.' }, write('hello'), look, { content: 'Fixed it.' }];
+        send('Make c.txt'); await until(() => document.querySelector('.tool.ask'), 'the approval');
+        document.querySelector('.tool.ask [data-approve="always"]').click();
+        await finished(); agentScript = [];
+        return document.querySelector('.checked')?.textContent || '';
+      };
+      let line = await run([verdict('it says helo'), verdict('')]);
+      const m = current.messages.at(-1);
+      assert(lastReply() === 'Fixed it.' && line.includes('found and fixed'), `after a fix: ${line} / ${lastReply()}`);
+      const sent = m.trail.find((x) => x.role === 'user' && x.content.includes('separate checker'))?.content || '';
+      assert(sent.includes('it says helo') && !sent.includes('hunch'), 'the problem was not passed on, or a guess was');
+      const asked = calls.filter((c) => c.body?.messages?.[0]?.content === CHECKER_PROMPT).at(-1).body.messages;
+      assert(asked.length === 2 && asked[1].content.includes('Make c.txt') && asked[1].content.includes('<file path="c.txt">'), 'the checker did not get the request and the file');
+      line = await run([verdict('it says helo'), verdict('still wrong')]);
+      assert(line.includes('still reports') && line.includes('still wrong'), 'a problem that is left is not shown');
+      settings.checker = false; const n = calls.length;
+      line = await run([verdict('x')]);
+      assert(!line && !calls.slice(n).some((c) => c.body?.messages?.[0]?.content === CHECKER_PROMPT), 'it checked although it is off');
+      checkerReplies = [];
     });
 
     await test('No errors in the page during the test', async () => {
