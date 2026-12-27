@@ -41,9 +41,10 @@ function routeLine(r, m = {}) {
   const c = routeChoices(r), clarify = r.clarify >= ROUTE_THRESHOLDS.clarify;
   const pct = (x) => `${Math.round(x * 100)}%`;
   const parts = clarify ? ['asked a clarifying question first']
-    : [c.web && 'searched the web', c.verify && 'fact-checked', m.consistency && `re-asked ${m.consistency.k}×`, c.think && 'thought step by step'].filter(Boolean);
+    : [c.web && !m.webNote && 'searched the web', c.verify && 'fact-checked', m.consistency && `re-asked ${m.consistency.k}×`, c.think && 'thought step by step'].filter(Boolean);
+  if (!parts.length && m.webNote) return '';  // the web note already says it
   const title = `Auto decided in ${(r.ms / 1000).toFixed(1)}s — chance each was needed:\nweb search ${pct(r.search)} · fact-check ${pct(r.verify)} · step-by-step thinking ${pct(r.think)} · clarifying question ${pct(r.clarify)}`;
-  return `<div class="route" title="${esc(title)}"><span class="chip-on">✦ Auto</span><span class="sep">·</span><span>${parts.length ? parts.join(' · ') : 'answered directly'}</span></div>`;
+  return `<div class="route" title="${esc(title)}"><span>${parts.length ? 'Qwen ' + parts.join(', ') : 'Answered directly'}</span></div>`;
 }
 
 function setAuto(v) {
@@ -51,19 +52,16 @@ function setAuto(v) {
   $('#auto-btn').setAttribute('aria-pressed', String(settings.auto));
   composerEl.classList.toggle('auto', settings.auto);
   document.body.classList.toggle('auto', settings.auto);
-  for (const [sel, what] of [['#web-btn', 'web search'], ['#verify-btn', 'fact-checking']]) {
-    $(sel).title = settings.auto ? `Auto is choosing ${what} for each message. Click to switch Auto off and choose yourself.` : $(sel).dataset.title;
-  }
   updatePrivacyText();
 }
-// Using a manual switch while Auto is on hands control back to you
-function leaveAuto() {
-  if (settings.auto === false) return;
+// Picking one of the three yourself while Qwen is deciding: Qwen stops deciding, and only that one is on
+function takeOver(which) {
+  if (settings.auto === false) return false;
   setAuto(false);
-  toast('Auto off — you’re choosing Search, Verify and thinking yourself');
+  setWeb(which === 'web'); setVerify(which === 'verify'); setThink(which === 'think');
+  return true;
 }
-$('#auto-btn').onclick = () => { setAuto(!settings.auto); toast(settings.auto ? 'Auto on — Qwen picks search, fact-checking and thinking for each message' : 'Auto off'); };
-for (const sel of ['#web-btn', '#verify-btn']) $(sel).dataset.title = $(sel).title;
+$('#auto-btn').onclick = () => setAuto(!settings.auto);
 
 // ---------- Verify (reduce hallucinations) ----------
 // Chain-of-Verification with Jev scoring: after the normal answer (the draft), Qwen lists the checkable
@@ -538,4 +536,4 @@ function setVerify(v) {
   settings.verify = !!v; saveSettings();
   $('#verify-btn').setAttribute('aria-pressed', String(settings.verify));
 }
-$('#verify-btn').onclick = () => { leaveAuto(); setVerify(!settings.verify); };
+$('#verify-btn').onclick = () => { if (!takeOver('verify')) setVerify(!settings.verify); };

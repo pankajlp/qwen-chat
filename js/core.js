@@ -11,6 +11,8 @@ const ICONS = {
   pencil: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 00-4-4L4 16v4zM13.5 6.5l4 4"/></svg>',
   trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
   chevron: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>',
+  mac: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>',
+  folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>',
   star: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4z"/></svg>',
 };
 
@@ -104,38 +106,65 @@ function highlight(text, q) {
   return out + esc(text.slice(pos));
 }
 
+// Heading for a chat in the sidebar: chats are listed newest first, by their last message
+function dateGroup(t) {
+  if (!t) return 'Older';
+  const day = new Date(); day.setHours(0, 0, 0, 0);
+  const days = (day - t) / 864e5;
+  return days <= 0 ? 'Today' : days <= 1 ? 'Yesterday' : days <= 7 ? 'Last 7 days' : days <= 30 ? 'Last 30 days' : 'Older';
+}
+
 function renderList() {
   document.body.classList.toggle('has-chat', !!current);
   $('#chat-title').textContent = current ? current.title : '';
-  if (!document.querySelector('.composer.talking, .composer.recording')) els.input.placeholder = current ? 'Reply to Qwen…' : 'How can I help you today?';
+  if (!document.querySelector('.composer.talking, .composer.recording')) els.input.placeholder = current ? 'Reply to Qwen…' : 'Ask anything';
   const q = els.search.value.trim().toLowerCase();
   $('#search-box').classList.toggle('has-query', !!els.search.value);
-  $('#list-label').textContent = q ? 'Results' : 'Recents';
+  $('#list-label').hidden = !q;
   els.list.innerHTML = '';
-  let shown = 0;
+  let shown = 0, group = '';
   for (const c of chats) {
     const hit = q ? matchChat(c, q) : { snippet: '' };
     if (!hit) continue;
     shown++;
+    const when = q ? '' : dateGroup(c.messages.at(-1)?.time || c.created);
+    if (when && when !== group) {
+      group = when;
+      const label = document.createElement('div');
+      label.className = 'side-label'; label.textContent = when;
+      els.list.appendChild(label);
+    }
     const item = document.createElement('div');
+    item.tabIndex = 0;
+    item.setAttribute('role', 'button');
+    item.title = c.title;
+    item.onkeydown = (e) => { if (e.target === item && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openChat(c.id); } };
     item.className = 'chat-item' + (current && c.id === current.id ? ' active' : '') + (liveRun?.chat === c ? ' busy' : '');
     const label = hit.snippet
       ? `<div class="ctext"><span>${highlight(c.title, q)}</span><span class="snippet">${highlight(hit.snippet, q)}</span></div>`
       : `<span>${highlight(c.title, q)}</span>`;
-    item.innerHTML = `${label}<button class="ren" title="Rename">${ICONS.pencil}</button><button class="del" title="Delete">${ICONS.trash}</button>`;
+    const where = c.code ? `<span class="where" title="${c.code.root === ':mac' ? 'Works on your Mac' : 'Works in a project folder'}">${c.code.root === ':mac' ? ICONS.mac : ICONS.folder}</span>` : '';
+    item.innerHTML = `${label}${where}<button class="ren" title="Rename" aria-label="Rename">${ICONS.pencil}</button><button class="del" title="Delete" aria-label="Delete">${ICONS.trash}</button>`;
     item.onclick = () => openChat(c.id);
     item.ondblclick = (e) => { e.preventDefault(); renameChat(item, c); };
     item.querySelector('.ren').onclick = (e) => { e.stopPropagation(); renameChat(item, c); };
     item.querySelector('.del').onclick = (e) => {
       e.stopPropagation();
-      if (!confirm('Delete this chat?')) return;
       if (liveRun?.chat === c) stopStreaming();  // don't keep writing into a deleted chat
+      const at = chats.indexOf(c), wasOpen = current === c;
       chats = chats.filter((x) => x.id !== c.id);
       save();
-      if (current && current.id === c.id) newChat(); else renderList();
+      if (wasOpen) newChat(); else renderList();
+      toast('Chat deleted', { label: 'Undo', run: () => {
+        if (chats.some((x) => x.id === c.id)) return;
+        chats.splice(Math.min(at, chats.length), 0, c);
+        save();
+        if (wasOpen && !current) openChat(c.id); else renderList();
+      } });
     };
     els.list.appendChild(item);
   }
+  if (!chats.length && !q) els.list.innerHTML = '<div class="no-results">Your chats will be listed here.</div>';
   if (!shown && q) {
     els.list.innerHTML = `<div class="no-results">No chats match “${esc(els.search.value.trim())}”</div>`;
   }
@@ -192,11 +221,20 @@ function openChat(id) {
 }
 
 function setCollapsed(v) {
-  settings.collapsed = v; saveSettings();
+  settings.collapsed = v;
+  if (innerWidth >= 760) settings.collapsedWide = v;
+  saveSettings();
   document.body.classList.toggle('collapsed', v);
 }
 $('#close-side').onclick = () => setCollapsed(!document.body.classList.contains('collapsed'));
 $('#open-side').onclick = () => setCollapsed(false);
+// Going from a wide window to a narrow one: the sidebar becomes an overlay, so close it
+let wasWide = innerWidth >= 760;
+addEventListener('resize', () => {
+  const wide = innerWidth >= 760;
+  if (wide !== wasWide) document.body.classList.toggle('collapsed', wide ? !!settings.collapsedWide : true);
+  wasWide = wide;
+});
 $('#new-chat').onclick = newChat;
 els.search.addEventListener('input', renderList);
 els.search.addEventListener('keydown', (e) => {
@@ -404,8 +442,8 @@ function updateAssistant(div, m, live) {
   if (!live && (m.checks || m.verifyError)) html += checksPanel(m);
   if (live && !m.error && !m.status && !m.verifyStatus && !(m.thinking && !m.content)) html += '<span class="cursor"></span>';
   if (!live) {
-    const stats = m.jev ? `<span class="stats">${m.jev.passes} passes · ${(m.jev.ms / 1000).toFixed(1)}s</span>` : m.tps ? `<span class="stats">${m.tps} tok/s</span>` : '';
-    html += `<div class="actions"><button class="copy-msg" title="Copy">${ICONS.copy}</button><button class="retry" title="Regenerate">${ICONS.retry}</button>${stats}</div>`;
+    const stats = m.jev ? `<span class="stats">${(m.jev.ms / 1000).toFixed(1)} s</span>` : m.tps ? `<span class="stats" title="Writing speed (tokens per second)">${m.tps} tok/s</span>` : '';
+    html += `<div class="actions"><button class="copy-msg" title="Copy" aria-label="Copy">${ICONS.copy}</button><button class="retry" title="Try again" aria-label="Try again">${ICONS.retry}</button>${stats}</div>`;
   }
   body.innerHTML = html;
   if (!live && m.checks?.length) highlightClaims(body.querySelector(':scope > .content'), m);

@@ -27,7 +27,7 @@ function slashSkill(text) {
 // The skill's own instructions, plus a short adapter: most were written for Claude
 function skillBlock(sk, mode) {
   const tools = mode === 'chat'
-    ? 'In this chat you have no tools: apply the skill as guidance in your replies. If it needs files read or code run, say that Code mode can do that.'
+    ? 'In this chat you have no tools: apply the skill as guidance in your replies. If it needs files read or code run, say that choosing a project folder or Your Mac under the message box lets you do that.'
     : `If it names Claude tools, use these instead: Read → read_file, Write → write_file, Edit → edit_file, Bash → run_command, Grep/Glob → search/list_files, WebSearch/WebFetch → web_search/web_fetch, TodoWrite/TaskCreate → update_plan${mode === 'accounts' ? ' (in this chat you only have the account tools and the skill tools)' : ''}.`;
   const files = mode === 'chat'
     ? '\nWork only from the instructions below: in this chat you cannot open other files or start sub-agents, so skip any step that needs them.'
@@ -85,7 +85,7 @@ function renderSkills() {
     if (!rows.length) return '';
     return `<div class="skill-group">${label[g]}</div>` + rows.map((x) => `<label class="skill-row${skillOn(x.name) ? '' : ' off'}">
       <input type="checkbox" data-skill="${esc(x.name)}"${skillOn(x.name) ? ' checked' : ''} title="Turn this skill on or off">
-      <div class="skill-main"><div><span class="skill-name">/${esc(x.name)}</span>${x.tools === 'code' ? '<span class="skill-tag">best in Code mode</span>' : x.tools === 'web' ? '<span class="skill-tag">uses web search</span>' : ''}</div>
+      <div class="skill-main"><div><span class="skill-name">/${esc(x.name)}</span>${x.tools === 'code' ? '<span class="skill-tag">best in a project folder</span>' : x.tools === 'web' ? '<span class="skill-tag">uses web search</span>' : ''}</div>
       <div class="skill-desc" title="${esc(x.description)}">${esc(x.description)}</div>
       ${x.needs ? `<div class="skill-needs">Needs extra software: ${esc(x.needs)}</div>` : ''}</div></label>`).join('');
   }).join('') || '<p>No skills found in qwen-chat/skills.</p>';

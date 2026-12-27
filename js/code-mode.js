@@ -135,7 +135,7 @@ const MAC_TOOL_NAMES = new Set(MAC_TOOLS.map((t) => t.function.name));
 async function codePost(path, body) {
   const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Code-Token': CODE_TOKEN }, body: JSON.stringify(body || {}) });
   const j = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
-  if (res.status === 403) throw new Error(j.error && j.error !== 'forbidden' ? j.error : 'Code mode is locked — reload the page (the server was restarted).');
+  if (res.status === 403) throw new Error(j.error && j.error !== 'forbidden' ? j.error : 'This page is out of date — reload the page (the server was restarted).');
   return j;
 }
 
@@ -144,28 +144,34 @@ const NEW_PROJECT = ':new';  // folder is created from the first message
 const baseName = (p) => p === NEW_PROJECT ? 'New project' : p === MAC ? 'Your Mac' : p.split('/').filter(Boolean).pop() || p;
 
 function updateCodeUI() {
-  const root = codeRootNow();
+  const root = codeRootNow(), mode = !root ? 'chat' : root === MAC ? 'mac' : 'project';
   document.body.classList.toggle('code-mode', !!root);
-  $('#code-btn').setAttribute('aria-pressed', String(!!root));
-  $('#code-label').textContent = root ? baseName(root) : 'Code';
-  $('#code-menu [data-code="reveal"]').hidden = !root || root === NEW_PROJECT || root === MAC;
   document.body.classList.toggle('mac-mode', root === MAC);
-  $('#code-menu [data-code="off"]').hidden = !root;
-  $('#code-btn').title = root ? (root === NEW_PROJECT ? 'New project — the folder is created when you send' : root === MAC ? 'Your Mac: Qwen works across your home folder, apps and screen' : `Code mode in ${root}`) : 'Code mode: Qwen works inside a project folder. It reads files on its own and asks before editing files or running commands.';
+  $('#code-label').textContent = root ? baseName(root) : 'Chat';
+  $('#code-btn > svg use').setAttribute('href', { chat: '#i-chat', mac: '#i-mac', project: '#i-folder' }[mode]);
+  $('#code-btn').title = !root ? 'Where Qwen works in this chat' : root === NEW_PROJECT ? 'New project: the folder is made when you send' : root === MAC ? 'Qwen works across your home folder, apps and screen' : `Qwen works in ${root}`;
+  const here = { off: !root, mac: root === MAC, new: root === NEW_PROJECT, open: mode === 'project' && root !== NEW_PROJECT };
+  for (const [k, on] of Object.entries(here)) $(`#code-menu [data-code="${k}"]`).setAttribute('aria-current', String(on));
+  for (const el of document.querySelectorAll('#code-menu [data-code="reveal"], [data-code-sep]')) el.hidden = !here.open;
+  document.querySelectorAll('#modes [data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
+  $('#project-pick').hidden = mode !== 'project';
+  document.querySelectorAll('[data-pick]').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.pick === 'new') === (root === NEW_PROJECT))));
   if (root) {
     if (!document.querySelector('.composer.talking, .composer.recording'))
-      els.input.placeholder = current ? 'Reply to Qwen…' : root === NEW_PROJECT ? 'What should we build?' : root === MAC ? 'What should I do on your Mac?' : `What should we do in ${baseName(root)}?`;
-    $('#disclaimer').textContent = root === MAC
-      ? 'Your Mac: Qwen asks before it changes files, runs commands, clicks or types. Read each request before you allow it.'
-      : 'Code mode: Qwen asks before editing files or running commands. Read each request before you allow it.';
+      els.input.placeholder = current ? 'Reply to Qwen…' : root === NEW_PROJECT ? 'What should Qwen build?' : root === MAC ? 'What should Qwen do on your Mac?' : `What should Qwen do in ${baseName(root)}?`;
+    $('#disclaimer').textContent = 'Qwen asks before it changes anything. Read each request before you allow it.';
     $('#privacy-line').textContent = root === NEW_PROJECT
-      ? 'Describe what to build. Qwen creates a new folder in ~/QwenProjects and asks before it writes files or runs commands.'
+      ? 'Describe what to build. Qwen makes a folder for it in QwenProjects and asks before it writes files or runs commands.'
       : root === MAC
-      ? 'Your Mac — Qwen can read your home folder (not keys or passwords), your calendar, reminders and notes, and use apps. It asks before it changes anything, clicks or types.'
-        + (REMOTE ? ' You are on another device, so it asks before every single action.' : '')
-      : `Code mode in ${root} — Qwen reads files on its own and asks before it edits anything or runs a command.`;
+      ? 'Qwen can use your files, calendar, notes, apps and its own browser, but never keys or passwords. It asks before it changes, clicks or types anything.'
+        + (REMOTE ? ' You’re on another device, so it asks before every single action.' : '')
+      : `Qwen works only in ${root.replace(/^\/Users\/[^/]+/, '~')}. It reads files by itself and asks before it edits anything or runs a command.`;
     if (root === MAC) checkMacPermissions();
-  } else updatePrivacyText();
+  } else {
+    updatePrivacyText();
+    if (!document.querySelector('.composer.talking, .composer.recording')) els.input.placeholder = current ? 'Reply to Qwen…' : 'Ask anything';
+  }
+  renderStarters();
 }
 
 // Your Mac mode needs two macOS permissions for Qwen Hands (bin/QwenHands.app). Show what's missing.
@@ -183,8 +189,8 @@ async function checkMacPermissions(ask = false) {
       bar.id = 'mac-perms'; bar.className = 'mac-perms';
       $('#privacy-line').after(bar);
     }
-    bar.innerHTML = `<b>To use apps and the screen</b>, turn on <b>Qwen Hands</b> in System Settings → Privacy &amp; Security → ${missing.map(esc).join(' and ')}. Files, calendar, reminders and notes work without this.
-      <button id="mac-perms-ask">Ask macOS</button><button id="mac-perms-recheck">Check again</button>`;
+    bar.innerHTML = `<b>To press buttons, type and see the screen</b>, Qwen needs your permission: turn on <b>Qwen Hands</b> in System Settings, Privacy &amp; Security, under ${missing.map(esc).join(' and ')}. Files, calendar, reminders and notes work without it.
+      <div><button class="btn" id="mac-perms-ask">Ask macOS</button><button class="btn" id="mac-perms-recheck">Check again</button></div>`;
     $('#mac-perms-ask').onclick = () => { checkMacPermissions(true); toast('macOS will show its permission windows. Turn on Qwen Hands, then click Check again.'); };
     $('#mac-perms-recheck').onclick = () => checkMacPermissions();
   } catch {}
@@ -212,29 +218,14 @@ async function openCodeFolder() {
   const root = await pickCodeFolder();
   if (root) setCodeRoot(root);
 }
-async function enterCode() {
-  const root = await pickCodeFolder();
-  if (!root) return;
-  if (current) { current.code = { ...(current.code || {}), root }; save(); }
-  else codeDraft = root;
-  updateCodeUI();
-  els.input.focus();
-}
 function leaveCode() {
   if (current) { delete current.code; save(); } else codeDraft = null;
   updateCodeUI();
 }
-$('#code-btn').onclick = (e) => {
-  e.stopPropagation();
-  if (e.target.closest('#code-off')) return leaveCode();
-  // First click: start a new project straight away. Once on, the button opens the menu.
-  if (!codeRootNow()) return setCodeRoot(NEW_PROJECT);
-  $('#code-menu').classList.toggle('open');
-};
+bindMenu('#code-btn', '#code-menu');
 $('#code-menu').onclick = async (e) => {
   const b = e.target.closest('[data-code]');
   if (!b) return;
-  $('#code-menu').classList.remove('open');
   const act = b.dataset.code;
   if (act === 'new') setCodeRoot(NEW_PROJECT);
   else if (act === 'mac') setCodeRoot(MAC);
@@ -242,8 +233,6 @@ $('#code-menu').onclick = async (e) => {
   else if (act === 'off') leaveCode();
   else if (act === 'reveal') { const r = await codePost('/code/reveal', { root: codeRootNow() }); if (r.error) toast(r.error); }
 };
-addEventListener('click', (e) => { if (!e.target.closest('#code-menu, #code-btn')) $('#code-menu').classList.remove('open'); });
-$('#nav-code').onclick = () => { newChat(); setCodeRoot(NEW_PROJECT); };
 
 // Keep the Code UI in step with whichever chat is open
 {
@@ -528,7 +517,8 @@ async function generateCode({ branches, prev } = {}) {
   const signal = controller.signal;
   startRun(chat, div);
   setSendState();
-  const paint = () => { if (current === chat) { renderCode(div, msg, true); scrollDown(); } };
+  const paint = () => { if (current === chat && div._msg !== msg) {  // a late repaint must not undo the finished view
+    renderCode(div, msg, true); scrollDown(); } };
   paint(); scrollDown(true);
 
   if (chat.code.root === NEW_PROJECT) {
@@ -547,7 +537,7 @@ async function generateCode({ branches, prev } = {}) {
   try {
     if (msg.error) throw new Error(msg.error);
     const caps = modelCaps[els.model.value];
-    if (caps && !caps.includes('tools')) throw new Error(`${els.model.value} can't use tools, so it can't work in Code mode. Pick a qwen3-coder model in the menu below.`);
+    if (caps && !caps.includes('tools')) throw new Error(`${modelLabel(els.model.value)} can only chat; it can't work with files or apps. Pick another model next to the Send button, then try again.`);
     await codePlanFirst(chat, msg, paint, signal);
     const tools = chat.code.root === MAC ? [...CODE_TOOLS, ...MAC_TOOLS, ...SKILL_TOOLS] : [...CODE_TOOLS, ...SKILL_TOOLS];
     let finished = false, lastKey = '', repeats = 0, checked = false;
@@ -711,7 +701,7 @@ function toolTitle(st) {
     case 'browser_back': return 'Go back a page';
     case 'browser_screenshot': return 'Look at the page';
     case 'screenshot': return 'Take a screenshot';
-    case 'update_plan': { const p = st.plan || []; return `Plan · ${p.filter((x) => x.status === 'done').length}/${p.length} done`; }
+    case 'update_plan': { const p = st.plan || []; return `Plan: ${p.filter((x) => x.status === 'done').length} of ${p.length} done`; }
     case 'use_skill': return `Use the ${c(a.name)} skill`;
     case 'read_skill_file': return `Read ${c(a.path)} from the ${c(a.name)} skill`;
     case 'gmail_search': return `Search Gmail${a.query ? ' for ' + c(a.query) : ''}`;
@@ -736,62 +726,81 @@ function toolTitle(st) {
 }
 
 function colorDiff(text) {
-  return esc(text).split('\n').map((l) =>
+  // The card already names the file, so the diff's own header lines are left out
+  const lines = esc(text).replace(/^--- .*\n\+\+\+ .*\n/, '').replace(/^@@.*@@.*\n/, '').split('\n');
+  return lines.map((l) =>
     /^(\+\+\+|---)/.test(l) ? `<span class="hunk">${l}</span>`
       : l.startsWith('+') ? `<span class="add">${l}</span>`
       : l.startsWith('-') ? `<span class="del">${l}</span>`
       : l.startsWith('@@') ? `<span class="hunk">${l}</span>` : l + '\n').join('');
 }
 
+// The approval card's title is the question; this line under it says what to look out for
 function askText(st) {
-  const mac = CODE_APPROVAL[st.name] === 'screen' || CODE_APPROVAL[st.name] === 'actions';
-  if (st.name === 'download_file') return 'Qwen wants to download this file into the project folder.';
-  if (st.name === 'run_command') return st.risky ? '<b>Check carefully:</b> this command can install software, delete files or reach outside the folder, so it always asks.'
-    : st.askEach ? 'Qwen wants to run this command in your home folder.' : 'Qwen wants to run this command in the project folder.';
-  if (st.name === 'move_to_trash') return 'Qwen wants to move this to the Trash (you can put it back from the Trash).';
-  if (CODE_APPROVAL[st.name] === 'browser') return `Qwen wants to do this in its own browser${st.askEach ? '. <b>Check it:</b> this may send something or change something on the site' : ''}.`;
-  if (CODE_APPROVAL[st.name] === 'screen') return '<b>Qwen wants to use the app in front.</b> It acts like you clicking or typing: check what it will press or type.';
-  if (mac) return 'Qwen wants to do this on your Mac.';
-  return 'Qwen wants to make this change.';
+  if (st.name === 'download_file') return 'It is saved in the project folder.';
+  if (st.name === 'run_command') return st.risky ? '<b>Check carefully.</b> This command can install software, delete files or reach outside the folder.'
+    : `The command runs in ${st.askEach ? 'your home folder' : 'the project folder'}.`;
+  if (st.name === 'move_to_trash') return 'You can put it back from the Trash.';
+  if (CODE_APPROVAL[st.name] === 'browser') return st.askEach ? '<b>Check carefully.</b> This may send, buy or change something on the site.' : 'This happens in Qwen’s own browser, not yours.';
+  if (CODE_APPROVAL[st.name] === 'screen') return 'This acts on the app in front, as if you clicked or typed.';
+  if (CODE_APPROVAL[st.name] === 'actions') return '';
+  return 'Nothing changes until you allow it.';
 }
 
 function toolCard(st, i, open) {
-  const state = { running: '<span class="spinner"></span>', done: '✓', error: 'failed', denied: 'declined', ask: 'needs approval', stopped: 'stopped' }[st.status] || '';
+  const ask = st.status === 'ask', conn = CONN_WRITE.has(st.name);
+  const state = { running: '<span class="spinner"></span>', done: ICONS.check, error: 'Didn’t work', denied: 'You said no', ask: 'Needs your OK', stopped: 'Stopped' }[st.status] || '';
   let body = '';
-  if (st.plan) body += `<ul class="plan">${st.plan.map((x) => `<li class="${x.status}">${x.status === 'done' ? '✓' : x.status === 'in_progress' ? '▸' : '○'} ${esc(x.step)}</li>`).join('')}</ul>`;
-  if (st.preview && CONN_WRITE.has(st.name)) body += `<pre class="conn-preview">${esc(st.preview)}</pre>`;
+  if (st.plan) body += `<ul class="plan">${st.plan.map((x) => `<li class="${x.status}">${esc(x.step)}</li>`).join('')}</ul>`;
+  if (st.preview && conn) body += `<pre class="conn-preview">${esc(st.preview)}</pre>`;
   else if (st.preview && (st.name === 'download_file' || !['write_file', 'edit_file', 'run_command'].includes(st.name))) body += `<pre>${esc(st.preview)}</pre>`;
   else if (st.preview && st.name !== 'run_command') body += `<pre>${colorDiff(st.preview)}</pre>`;
   if (st.image) body += `<img class="shot" alt="Screenshot Qwen took" src="data:image/jpeg;base64,${st.image}">`;
-  if (st.name === 'run_command' && st.status === 'ask') body += `<pre>$ ${esc(String(st.args?.command || ''))}</pre>`;
+  if (st.name === 'run_command' && ask) body += `<pre>${esc(String(st.args?.command || ''))}</pre>`;
   if (st.result && (!['edit_file', 'write_file', 'update_plan'].includes(st.name) || st.status === 'error')) body += `<pre>${esc(String(st.result))}</pre>`;
-  if (st.status === 'ask' && CONN_WRITE.has(st.name)) {
+  let title = toolTitle(st);
+  if (ask) {
     // Sending, inviting or posting: always the owner's explicit call, never "always allow"
-    const [what, verb] = CONN_ASK[st.name];
-    body += `<div class="approve"><span>${what}</span><button data-approve="once" data-i="${i}">${verb}</button><button data-approve="deny" data-i="${i}">Don’t ${verb.toLowerCase()}</button></div>`;
-  } else if (st.status === 'ask') {
+    const [what, verb] = conn ? CONN_ASK[st.name] : [askText(st), 'Allow'];
     const kind = CODE_APPROVAL[st.name];
-    body += `<div class="approve"><span>${askText(st)}</span>
-      <button data-approve="once" data-i="${i}">Allow</button>
-      ${st.risky || st.askEach ? '' : `<button data-approve="always" data-i="${i}">Always allow ${kind === 'screen' ? 'clicking and typing' : kind === 'browser' ? 'browser clicks and typing' : kind} in this chat</button>`}
-      <button data-approve="deny" data-i="${i}">Deny</button></div>`;
+    title = conn ? what : st.name === 'run_command' ? 'Allow Qwen to run this command?' : `Allow Qwen to ${title[0].toLowerCase()}${title.slice(1)}?`;
+    body += `<div class="approve">${!conn && what ? `<span>${what}</span>` : ''}
+      <button type="button" data-approve="once" data-i="${i}">${verb}</button>
+      <button type="button" data-approve="deny" data-i="${i}">Don’t ${verb.toLowerCase()}</button>
+      ${conn || st.risky || st.askEach ? '' : `<button type="button" data-approve="always" data-i="${i}">Always allow ${{ screen: 'clicking and typing', browser: 'browser clicks and typing' }[kind] || kind} in this chat</button>`}</div>`;
   }
-  const isOpen = open || st.status === 'ask' || st.latestPlan || (st.status === 'error' && st.name !== 'read_file');
-  return `<details class="tool ${st.status}" data-i="${i}"${isOpen ? ' open' : ''}><summary><span class="ticon">${TOOL_ICONS[st.name] || ''}</span><span class="tname">${toolTitle(st)}</span><span class="tstate">${state}</span></summary>${body}</details>`;
+  const isOpen = open || ask || st.latestPlan;
+  return `<details class="tool ${st.status}" data-i="${i}"${isOpen ? ' open' : ''}><summary${body ? '' : ' class="flat"'}><span class="ticon">${TOOL_ICONS[st.name] || ''}</span><span class="tname">${title}</span><span class="tstate">${state}</span></summary>${body}</details>`;
 }
+
+const took = (secs) => secs < 90 ? `${secs} seconds` : `${Math.round(secs / 60)} minutes`;
 
 function renderCode(div, m, live) {
   const body = div.querySelector('.a-body');
   const open = new Set([...body.querySelectorAll('details.tool[open]')].map((d) => d.dataset.i));
   let html = m.created ? `<div class="code-live created">${TOOL_ICONS.list_files}Created <code>${esc(m.created.replace(/^\/Users\/[^/]+/, '~'))}</code></div>` : '';
+  // Qwen rewrites its plan as it goes: show only the newest version, not every copy.
   const lastPlan = m.steps.findLastIndex((x) => x.name === 'update_plan');
+  // The answer is the text after the last step. When the work is done, everything before it folds away.
+  const lastTool = m.steps.findLastIndex((x) => x.type !== 'text');
+  let work = '', answer = '';
   m.steps.forEach((st, i) => {
     st.latestPlan = i === lastPlan;
-    if (st.type === 'text') { if (st.content) html += `<div class="content">${renderMarkdown(st.content)}</div>`; }
-    else html += toolCard(st, i, open.has(String(i)));
+    if (st.name === 'update_plan' && i !== lastPlan && st.status !== 'error') return;
+    if (st.type === 'text') { if (st.content) { const t = `<div class="content">${renderMarkdown(st.content)}</div>`; if (i > lastTool) answer += t; else work += t; } }
+    else work += toolCard(st, i, open.has(String(i)));
   });
   const lastText = m.steps.at(-1)?.type === 'text' ? m.steps.at(-1).content : '';
-  if (!live && m.content && m.content !== lastText) html += `<div class="content">${renderMarkdown(m.content)}</div>`;
+  if (!live && m.content && m.content !== lastText) answer += `<div class="content">${renderMarkdown(m.content)}</div>`;
+  const did = m.steps.filter((s) => s.type === 'tool' && s.name !== 'update_plan');
+  if (!live && did.length) {
+    const no = did.filter((s) => s.status === 'denied').length;
+    const label = `Took ${did.length} step${did.length === 1 ? '' : 's'}${m.secs ? ` in ${took(m.secs)}` : ''}${no ? `. You said no to ${no}` : ''}`;
+    work = `<details class="steps"${body.querySelector('.steps')?.open ? ' open' : ''}><summary>${ICONS.chevron}<span>${label}</span></summary><div class="steps-in">${work}</div></details>`;
+  }
+  html += work + answer;
+  const changed = [...new Set(did.filter((s) => ['write_file', 'edit_file'].includes(s.name) && s.status === 'done').map((s) => s.args?.path).filter(Boolean))];
+  if (!live && changed.length) html += `<p class="changed">Files changed: ${changed.map((p) => `<code>${esc(p)}</code>`).join(' ')}</p>`;
   if (m.rescued) html += `<div class="jev-note rescue-note">${RESCUE_NOTE}</div>`;
   if (m.error) html += `<div class="content error">⚠ ${esc(m.error)}</div>`;
   if (live && !m.error) {
@@ -801,9 +810,7 @@ function renderCode(div, m, live) {
     else if (waiting.type === 'text') html += '<span class="cursor"></span>';
   }
   if (!live) {
-    const tools = m.steps.filter((s) => s.type === 'tool').length;
-    const stats = `<span class="stats">${tools} tool call${tools === 1 ? '' : 's'}${m.secs ? ` · ${m.secs < 90 ? m.secs + 's' : Math.round(m.secs / 60) + ' min'}` : ''}</span>`;
-    html += `<div class="actions"><button class="copy-msg" title="Copy">${ICONS.copy}</button><button class="retry" title="Run again">${ICONS.retry}</button>${stats}</div>`;
+    html += `<div class="actions"><button class="copy-msg" title="Copy" aria-label="Copy">${ICONS.copy}</button><button class="retry" title="Run again" aria-label="Run again">${ICONS.retry}</button></div>`;
   }
   body.innerHTML = html;
   if (!div._codeBound) {

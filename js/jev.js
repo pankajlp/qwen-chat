@@ -227,7 +227,7 @@ async function runCalibration() {
   calRun = null;
   showCalProgress(null);
   renderCalStatus();
-  toast(`Jev mode calibrated for ${model}`);
+  toast(`The odds are now tuned for ${modelLabel(model)}`);
 }
 
 function showCalProgress(i, n) {
@@ -241,7 +241,7 @@ function renderCalStatus() {
   const model = els.model.value, cal = jevCalFor(model), pct = (x) => `${Math.round(x * 100)}%`;
   const status = $('#cal-status');
   if (calRun) {
-    status.innerHTML = `Asking <b>${esc(model)}</b> ${(window.JEV_CALIBRATION_SET || []).length} questions with known answers, using the same passes Jev mode uses. This takes a few minutes; you can close this window.`;
+    status.innerHTML = `Asking <b>${esc(model)}</b> ${(window.JEV_CALIBRATION_SET || []).length} questions with known answers, the same way “Show the odds” does. This takes a few minutes; you can close this window.`;
   } else if (cal) {
     const fb = feedbackFor(model), usable = fb.filter((f) => Number.isInteger(f.correct));
     const mine = usable.length
@@ -253,7 +253,7 @@ function renderCalStatus() {
         + (cal.items ? mine : ' <b>Recalibrate once</b> so your ratings can be combined with it.')
       : `<b>Calibrated for ${esc(model)} from your ratings only</b>: ${usable.length} ratings, temperature ${cal.T.toFixed(2)}. Run Calibrate to add the ${(window.JEV_CALIBRATION_SET || []).length} built-in questions.`;
   } else {
-    status.innerHTML = `<b>${esc(model)}</b> isn't calibrated yet, so Jev mode shows Qwen's raw certainty, which is usually overconfident. Calibrating asks it ${(window.JEV_CALIBRATION_SET || []).length} questions with known answers (a few minutes) and rescales its probabilities to match how often it's actually right.`;
+    status.innerHTML = `<b>${esc(model)}</b> isn't tuned yet, so “Show the odds” uses Qwen's raw certainty, which is usually overconfident. Calibrating asks it ${(window.JEV_CALIBRATION_SET || []).length} questions with known answers (a few minutes) and rescales its probabilities to match how often it's actually right.`;
   }
   $('#cal-run').textContent = calRun ? 'Cancel' : cal ? 'Recalibrate' : 'Calibrate';
   $('#cal-reset').hidden = !cal || !!calRun;
@@ -261,13 +261,13 @@ function renderCalStatus() {
 
 $('#cal-run').onclick = () => (calRun ? calRun.abort() : runCalibration());
 $('#cal-reset').onclick = () => {
-  if (!confirm('Reset Jev mode calibration for this model, including your ratings?')) return;
+  if (!confirm('Reset the tuning for this model, including your ratings?')) return;
   if (settings.jevCal) delete settings.jevCal[els.model.value];
   if (settings.jevFeedback) delete settings.jevFeedback[els.model.value];
   delete settings.jevPrior;
   saveSettings();
   renderCalStatus();
-  toast('Jev mode calibration and ratings reset');
+  toast('Tuning and ratings reset');
 };
 
 // ----- Your ratings as calibration data -----
@@ -307,7 +307,7 @@ function refitCalibration(model) {
 
 function calibrationToast({ before, after }) {
   if (after == null) return toast('Thanks — saved. Your ratings start tuning calibration once there are a few more, or after a calibration run.');
-  if (before == null) return toast(`Thanks — Jev mode is now calibrated from your ratings (temperature ${after.toFixed(2)})`);
+  if (before == null) return toast(`Thanks, the odds are now tuned from your ratings (temperature ${after.toFixed(2)})`);
   toast(Math.abs(after - before) < 0.005 ? 'Thanks — rating saved' : `Thanks — calibration updated (temperature ${before.toFixed(2)} → ${after.toFixed(2)})`);
 }
 

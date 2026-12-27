@@ -14,7 +14,7 @@ function download(filename, text, type) {
 
 function chatToMarkdown(c) {
   const models = [...new Set(c.messages.map((m) => m.model).filter(Boolean))];
-  let md = `# ${c.title}\n\n_Exported from Qwen Chat · ${fmtDate(Date.now())}` + (models.length ? ` · ${models.join(', ')}` : '') + '_\n';
+  let md = `# ${c.title}\n\n_Exported from Qwen Chat, ${fmtDate(Date.now())}` + (models.length ? ` · ${models.join(', ')}` : '') + '_\n';
   for (const m of c.messages) {
     md += `\n---\n\n### ${m.role === 'user' ? 'You' : 'Qwen'}${m.time ? ` · ${fmtDate(m.time)}` : ''}\n\n`;
     if (m.files?.length) md += m.files.map((f) => `📎 *${f.name}* (${fmtSize(f.size)})`).join('  \n') + '\n\n';
@@ -33,7 +33,7 @@ function exportChat(kind) {
   else if (kind === 'json') download(base + '.json', JSON.stringify({ app: 'qwen-chat', version: 1, exported: new Date().toISOString(), chats: [current] }, null, 2), 'application/json');
   else if (kind === 'print') {
     $('#print-title').textContent = current.title;
-    $('#print-meta').textContent = `Qwen Chat · ${current.messages.length} messages · printed ${fmtDate(Date.now())}`;
+    $('#print-meta').textContent = `Qwen Chat, ${current.messages.length} messages, printed ${fmtDate(Date.now())}`;
     print();
   }
 }
@@ -46,7 +46,6 @@ function exportAll() {
 }
 
 const exportMenu = $('#export-menu');
-$('#export-btn').onclick = (e) => { e.stopPropagation(); exportMenu.classList.toggle('open'); };
 exportMenu.onclick = (e) => {
   const b = e.target.closest('[data-export]');
   if (!b) return;

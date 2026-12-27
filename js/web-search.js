@@ -95,13 +95,11 @@ function setWeb(v) {
 }
 
 function updatePrivacyText() {
+  const mine = !!document.querySelector('meta[name="code-token"]');  // not the public link
   const auto = settings.auto !== false, web = auto || settings.web;
-  $('#disclaimer').textContent = auto
-    ? 'Auto mode: for each message Qwen decides whether to search the web (via DuckDuckGo), fact-check or think step by step. Qwen can make mistakes.'
-    : web ? 'Web search is on: when a question needs it, search terms go to DuckDuckGo and pages are fetched from their sites. Qwen can make mistakes.'
-      : 'Qwen can make mistakes. Please double-check responses.';
+  $('#disclaimer').textContent = 'Qwen can make mistakes, so check anything important.';
   $('#privacy-line').textContent = web
-    ? `Qwen runs on your machine. ${auto ? 'Auto mode' : 'Web search'} is on, so questions that need the web are looked up on DuckDuckGo.`
-    : 'Running locally on your machine — nothing leaves your computer.';
+    ? `Ask, write or learn. Qwen runs on ${mine ? 'your own Mac' : 'a private computer'}; only web searches go out, to DuckDuckGo.`
+    : `Ask, write or learn. Qwen runs on ${mine ? 'your own Mac and nothing leaves it' : 'a private computer and nothing goes to the web'}.`;
 }
-$('#web-btn').onclick = () => { leaveAuto(); setWeb(!settings.web); };
+$('#web-btn').onclick = () => { if (!takeOver('web')) setWeb(!settings.web); };

@@ -18,10 +18,16 @@ const loadScript = (() => {
 const fmtSize = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
 const extOf = (name) => (name.match(/\.([^.]+)$/)?.[1] || 'file').slice(0, 4);
 
-function toast(text) {
+function toast(text, action) {
   const t = $('#toast');
   t.textContent = text; t.classList.add('show');
-  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3500);
+  if (action) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = action.label;
+    b.onclick = () => { t.classList.remove('show'); action.run(); };
+    t.appendChild(b);
+  }
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), action ? 7000 : 3500);
 }
 
 async function extractPdf(file, item) {

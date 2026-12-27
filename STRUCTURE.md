@@ -1,7 +1,8 @@
 # Qwen Chat — how it's put together
 
 ## The page
-`index.html` is only the layout (about 290 lines). Styles are in `css/app.css`. The behaviour is split
+`index.html` is only the layout (about 300 lines). Colours, layout, the message box, steps and approval
+cards are in `css/app.css`; panels that belong to one feature are in `css/features.css`. The behaviour is split
 by feature into `js/`, loaded in this order (they share one global scope, so order matters: code that
 runs at startup can only use things from the same or earlier files):
 
@@ -20,6 +21,7 @@ runs at startup can only use things from the same or earlier files):
 | `js/code-mode.js` | Code mode (project folder, tools, approvals) and Your Mac mode (home folder, apps, calendar, screen) |
 | `js/connectors.js` | Google / Microsoft / X accounts (owner only) |
 | `js/skills.js` | `/name` skills |
+| `js/home.js` | Start screen (where Qwen works, things to try), the answer-options label, the "needs your OK" notice |
 | `js/start.js` | Runs last; starts the self-test when the URL has `?selftest` |
 | `js/selftest.js` | The page self-test (only loaded with `?selftest`) |
 

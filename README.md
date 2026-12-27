@@ -1,6 +1,6 @@
 # Qwen Chat
 
-A Claude-style chat app for local models served by [Ollama](https://ollama.com). It is one Python
+A private chat app for local models served by [Ollama](https://ollama.com). It is one Python
 server with no dependencies beyond the standard library, plus a plain HTML/JS page. Everything runs
 on your own machine.
 
@@ -13,14 +13,16 @@ on your own machine.
   [answer-checker-bias](https://github.com/pankajlp/answer-checker-bias).
 - **Attachments:** PDFs, Word files, images, and scanned pages through OCR with a local vision
   model, with Tesseract as a fallback.
-- **Web search** before answering (DuckDuckGo), plus **Verify**, which fact-checks the answer, and
+- **Web search** before answering (DuckDuckGo), plus **Check facts**, which fact-checks the answer, and
   confidence highlights.
 - **Voice input** and a hands-free **talk** mode. Speech is transcribed on the GPU with
   `mlx_whisper`, or in the browser with Whisper/ONNX as a fallback.
 - **Memory:** facts the model remembers about you, stored in your browser.
-- **Code mode:** the model can read and edit files in one project folder. Every change needs your
+- **Three places to work**, chosen on the start screen or under the message box: **Chat**, **Your Mac**
+  and a **project folder**. When a task is done, its steps fold away and the answer stays in view.
+- **Project folder** (Code mode in the source): the model can read and edit files in one project folder. Every change needs your
   approval.
-- **Your Mac mode** (in the Code menu): Qwen works across your home folder, apps, Calendar,
+- **Your Mac:** Qwen works across your home folder, apps, Calendar,
   Reminders, Notes, clipboard and Shortcuts. It can also see the screen and press buttons or type.
   - It can work on websites in its own browser window (`browser.py`): open pages, follow links,
     search, and fill in forms. That browser has a separate, empty profile, so it never sees your own
@@ -35,7 +37,7 @@ on your own machine.
   - Using apps and the screen needs the helper app, Qwen Hands. Build it with `bin/build-hands.sh`,
     then turn it on in System Settings → Privacy & Security → Accessibility and → Screen &
     System Audio Recording.
-- **Connectors:** Google, Microsoft and X accounts through your own OAuth app. Tokens are kept in
+- **Connected accounts:** Google, Microsoft and X accounts through your own OAuth app. Tokens are kept in
   the macOS Keychain and are owner-only.
 - **Skills:** type `/name` to load a skill from `skills/`. See [skills/SOURCES.md](skills/SOURCES.md)
   for where each one comes from and its licence.
@@ -53,7 +55,7 @@ PORT=8766 python3 server.py    # then open http://localhost:8766
 | Variable | Use |
 |---|---|
 | `OLLAMA_HOST` | Ollama address (default `http://localhost:11434`) |
-| `PUBLIC_PORT` | Also serve a **chat-only** listener (no Code mode, files or accounts), for example behind Tailscale Funnel |
+| `PUBLIC_PORT` | Also serve a **chat-only** listener (no project folders, Your Mac or accounts), for example behind Tailscale Funnel |
 | `OWNER_PORT`, `OWNER_LOGIN` | Full app for your own devices behind `tailscale serve`. Tailscale's identity header must match `OWNER_LOGIN`. Never put this behind Funnel. |
 | `VOICE_PYTHON` | A Python with `mlx_whisper` and `numpy`, for GPU speech-to-text |
 

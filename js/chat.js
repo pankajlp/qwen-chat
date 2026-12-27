@@ -70,7 +70,7 @@ async function generate({ branches, prev } = {}) {
   const started = Date.now();
   let thinkEnd = null;
   let frame = null;
-  const paint = () => { frame = null; if (current === chat) { updateAssistant(div, msg, true); scrollDown(); } };
+  const paint = () => { frame = null; if (current === chat && div._msg !== msg) { updateAssistant(div, msg, true); scrollDown(); } };
 
   // Memory: bring in what you've told Qwen before, if it's relevant to this message
   const lastUserText = chat.messages.filter((m) => m.role === 'user').at(-1)?.content || '';
@@ -260,48 +260,56 @@ els.input.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(els.input.value); }
 });
 els.send.onclick = () => (busyHere() ? stopStreaming() : send(els.input.value));
-document.querySelectorAll('#chips .chip').forEach((c) => (c.onclick = () => {
-  const p = c.dataset.prompt || c.textContent;
-  if (!p.endsWith(' ')) return send(p);  // a complete prompt: send it now
-  els.input.value = p;                      // a starter: let the user finish the sentence
-  els.input.dispatchEvent(new Event('input'));
-  els.input.focus();
-  els.input.setSelectionRange(p.length, p.length);
-}));
 
-// Claude-style menus: tools (in the composer) and profile (sidebar footer)
-for (const [btn, menu, wrap] of [['#tools-btn', '#tools-menu', '.tools'], ['#profile-btn', '#profile-menu', '.side-foot']]) {
-  $(btn).onclick = (e) => { e.stopPropagation(); $(menu).classList.toggle('open'); };
-  addEventListener('click', (e) => { if (!e.target.closest(wrap)) $(menu).classList.remove('open'); });
+// ---------- Menus ----------
+// One open at a time; Escape or a click elsewhere closes it, and the arrow keys move through it
+function closeMenus(except) {
+  document.querySelectorAll('.menu.open').forEach((m) => { if (m !== except) { m.classList.remove('open'); m._btn?.setAttribute('aria-expanded', 'false'); } });
 }
-$('#profile-menu').addEventListener('click', (e) => { if (e.target.closest('button')) $('#profile-menu').classList.remove('open'); });
-$('#profile-settings').onclick = () => $('#settings-btn').click();
-$('#nav-chats').onclick = () => { if (document.body.classList.contains('collapsed')) setCollapsed(false); els.search.focus(); };
+function bindMenu(btnSel, menuSel, { keepOpen = false, before } = {}) {
+  const btn = $(btnSel), menu = $(menuSel);
+  menu._btn = btn;
+  btn.setAttribute('aria-expanded', 'false');
+  btn.onclick = () => {
+    closeMenus(menu);
+    before?.();
+    const open = menu.classList.toggle('open');
+    btn.setAttribute('aria-expanded', String(open));
+    if (open && menu.classList.contains('up')) {  // message-box menus open on the side with more room
+      const box = composerEl.getBoundingClientRect(), above = box.top - 20, below = innerHeight - box.bottom - 20;
+      menu.classList.toggle('below', below > above);
+      menu.style.maxHeight = `${Math.max(above, below)}px`;
+    }
+  };
+  if (!keepOpen) menu.addEventListener('click', (e) => { if (e.target.closest('button')) closeMenus(); });
+}
+addEventListener('click', (e) => { if (!e.target.closest('.menu, [aria-haspopup]')) closeMenus(); });
+addEventListener('keydown', (e) => {
+  const menu = document.querySelector('.menu.open');
+  if (!menu) return;
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenus(); menu._btn?.focus(); return; }
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  e.preventDefault();
+  const items = [...menu.querySelectorAll('button')].filter((b) => b.offsetParent);
+  const i = items.indexOf(document.activeElement);
+  items[e.key === 'ArrowDown' ? (i + 1) % items.length : (i < 1 ? items.length : i) - 1]?.focus();
+}, true);
+bindMenu('#add-btn', '#add-menu');
+bindMenu('#tools-btn', '#tools-menu', { keepOpen: true });
+bindMenu('#profile-btn', '#profile-menu');
+bindMenu('#export-btn', '#export-menu');
+$('#add-skill').onclick = () => { els.input.value = '/'; els.input.dispatchEvent(new Event('input')); els.input.focus(); };
 $('#rail-search').onclick = () => { setCollapsed(false); els.search.focus(); };
-// Show a dot on the tools button when thinking or Jev mode is on
-new MutationObserver(() => $('#tools-btn').classList.toggle('active', !!document.querySelector('#tools-menu .toggle.on')))
-  .observe($('#tools-menu'), { subtree: true, attributes: true, attributeFilter: ['class'] });
-$('#tools-btn').classList.toggle('active', !!document.querySelector('#tools-menu .toggle.on'));
-// Spin the spark under the reply while Qwen is answering
-setInterval(() => document.body.classList.toggle('streaming', !!controller), 250);
-
+$('#new-chat-top').onclick = () => newChat();
 // ---------- Theme ----------
-const THEMES = {
-  system: { next: 'light', label: 'Theme: System', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>' },
-  light:  { next: 'dark',  label: 'Theme: Light',  icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>' },
-  dark:   { next: 'system', label: 'Theme: Dark',  icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z"/></svg>' },
-};
 function setTheme(t) {
-  if (!THEMES[t]) t = 'system';
+  if (!['light', 'dark'].includes(t)) t = 'system';
   settings.theme = t; saveSettings();
   if (t === 'system') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = t;
-  const btn = $('#theme-btn');
-  btn.innerHTML = THEMES[t].icon;
-  btn.title = `${THEMES[t].label} — click for ${THEMES[t].next}`;
-  btn.setAttribute('aria-label', THEMES[t].label);
+  document.querySelectorAll('[data-theme-set]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.themeSet === t)));
 }
-$('#theme-btn').onclick = () => setTheme(THEMES[settings.theme || 'system'].next);
+document.querySelectorAll('[data-theme-set]').forEach((b) => (b.onclick = () => setTheme(b.dataset.themeSet)));
 
 // ---------- Custom instructions ----------
 // e.g. "Current date and time: Friday, 25 September 2026, 12:05 AM (Asia/Kolkata, UTC+05:30)."
@@ -315,12 +323,7 @@ function dateTimeContext(d = new Date()) {
 }
 
 const dlg = $('#settings-dlg'), sysBox = $('#sys-prompt');
-const updateSysCount = () => { $('#sys-count').textContent = `${sysBox.value.length.toLocaleString()} / 8,000`; };
-const markSettingsBtn = () => {
-  const on = !!(settings.systemPrompt || '').trim();
-  $('#settings-btn').classList.toggle('active', on);
-  $('#settings-btn').title = on ? 'Custom instructions: on' : 'Custom instructions (system prompt)';
-};
+const updateSysCount = () => { $('#sys-count').textContent = sysBox.value.length > 6000 ? `${(8000 - sysBox.value.length).toLocaleString()} characters left` : ''; };
 $('#settings-btn').onclick = () => {
   sysBox.value = settings.systemPrompt || '';
   $('#share-time').checked = settings.shareTime !== false;
@@ -330,8 +333,8 @@ $('#settings-btn').onclick = () => {
   updateSysCount();
   dlg.returnValue = '';  // Esc keeps the previous returnValue, so reset it or a cancel could save
   dlg.showModal();
-  sysBox.focus();
-  sysBox.setSelectionRange(sysBox.value.length, sysBox.value.length);
+  $('#settings-dlg .dlg-body').scrollTop = 0;
+  document.activeElement?.blur();
 };
 sysBox.addEventListener('input', updateSysCount);
 sysBox.addEventListener('keydown', (e) => {
@@ -350,17 +353,24 @@ dlg.addEventListener('close', () => {
   const before = (settings.systemPrompt || '').trim(), beforeTime = settings.shareTime !== false;
   settings.systemPrompt = sysBox.value.trim();
   settings.shareTime = $('#share-time').checked;
-  saveSettings(); markSettingsBtn();
-  if (settings.systemPrompt !== before) toast(settings.systemPrompt ? 'Custom instructions saved' : 'Custom instructions cleared');
+  saveSettings();
+  if (settings.systemPrompt !== before) toast(settings.systemPrompt ? 'Instructions saved' : 'Instructions cleared');
   else if (settings.shareTime !== beforeTime) toast(settings.shareTime ? 'Qwen will be told the date and time' : 'Qwen won’t be told the date and time');
 });
 
 // ---------- Settings ----------
-function setThink(v) { settings.think = v; saveSettings(); els.think.classList.toggle('on', v); }
-function setJev(v) { settings.jev = v; saveSettings(); $('#jev-toggle').classList.toggle('on', v); }
-$('#jev-toggle').onclick = () => { setJev(!settings.jev); toast(settings.jev ? 'Jev mode on — answers come back as decisions with probabilities' : 'Jev mode off'); };
-els.think.onclick = () => { leaveAuto(); setThink(!settings.think); };
+function setThink(v) { settings.think = v; saveSettings(); els.think.setAttribute('aria-pressed', String(!!v)); }
+function setJev(v) { settings.jev = v; saveSettings(); $('#jev-toggle').setAttribute('aria-pressed', String(!!v)); }
+$('#jev-toggle').onclick = () => setJev(!settings.jev);
+els.think.onclick = () => { if (codeRootNow() || !takeOver('think')) setThink(!settings.think); };
 els.model.onchange = () => { settings.model = els.model.value; saveSettings(); };
+
+// qwen3.8:27b → Qwen 3.8 27B, qwen3-coder-128k:latest → Qwen 3 Coder 128K
+function modelLabel(name) {
+  const [base, tag = ''] = name.replace(/^.*\//, '').split(':');
+  const words = base.replace(/([a-z])(\d)/i, '$1 $2').split(/[-_\s]+/).map((w) => /^\d+k$/i.test(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1));
+  return [...words, tag && tag !== 'latest' ? (/^\d+(\.\d+)?b$/i.test(tag) ? tag.toUpperCase() : tag) : ''].filter(Boolean).join(' ');
+}
 
 async function loadModels() {
   const dot = $('#status-dot'), txt = $('#status-text');
@@ -368,8 +378,12 @@ async function loadModels() {
     const res = await fetch('/api/tags');
     const { models = [] } = await res.json();
     if (!models.length) throw new Error('no models');
-    els.model.innerHTML = models.map((m) => `<option value="${esc(m.name)}">${esc(m.name)}</option>`).join('');
-    if (models.some((m) => m.name === settings.model)) els.model.value = settings.model;
+    // Embedding models can't chat, so they aren't offered
+    const usable = models.filter((m) => !/embed/i.test(m.name));
+    const option = (m) => `<option value="${esc(m.name)}">${esc(modelLabel(m.name))}</option>`;
+    const coders = usable.filter((m) => /coder/i.test(m.name)), rest = usable.filter((m) => !coders.includes(m));
+    els.model.innerHTML = rest.map(option).join('') + (coders.length ? `<optgroup label="For coding">${coders.map(option).join('')}</optgroup>` : '');
+    if (usable.some((m) => m.name === settings.model)) els.model.value = settings.model;
     // Learn which models can see images, and their max context
     models.forEach(async (m) => {
       try {
@@ -379,12 +393,16 @@ async function loadModels() {
         if (ctxKey) modelCaps[m.name + ':ctx'] = info.model_info[ctxKey];
       } catch {}
     });
-    dot.className = 'dot ok'; txt.textContent = 'Connected'; txt.title = `Ollama connected · ${models.length} model${models.length > 1 ? 's' : ''} available`;
+    dot.className = 'dot ok'; txt.textContent = 'Ready'; txt.title = `Ollama is running with ${models.length} model${models.length > 1 ? 's' : ''}`;
+    $('#offline').hidden = true;
   } catch {
-    dot.className = 'dot bad'; txt.textContent = 'Offline'; txt.title = 'Ollama is not reachable — is it running?';
+    dot.className = 'dot bad'; txt.textContent = 'Not running'; txt.title = 'Ollama can’t be reached';
+    $('#offline').hidden = false;
     els.model.innerHTML = '<option>qwen3:14b</option>';
   }
 }
+
+$('#offline-retry').onclick = () => loadModels();
 
 // ---------- Init ----------
 const h = new Date().getHours();
@@ -395,7 +413,6 @@ setWeb(settings.web !== false);  // on unless you've turned it off
 setVerify(settings.verify !== false);  // on unless you've turned it off
 setAuto(settings.auto !== false);       // on unless you've turned it off
 setTheme(settings.theme);
-markSettingsBtn();
 setCollapsed(settings.collapsed || innerWidth < 760);
 setSendState();
 renderList();

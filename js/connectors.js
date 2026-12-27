@@ -29,12 +29,11 @@ function updateAccountsUI() {
   btn.hidden = !any;
   btn.setAttribute('aria-pressed', String(!!settings.accounts && any));
   const names = conn.providers.filter((p) => p.connected).map((p) => p.name).join(', ');
-  if (any) btn.title = `Accounts: let Qwen use your connected accounts (${names}) in this chat. It reads on its own and asks before sending or posting anything.`;
+  if (any) btn.querySelector('small').textContent = `${names}. Asks before sending or posting`;
 }
 
 $('#acct-btn').onclick = () => {
   settings.accounts = !settings.accounts; saveSettings(); updateAccountsUI();
-  toast(settings.accounts ? 'Accounts on — Qwen can look at your connected email, calendar and files' : 'Accounts off');
 };
 
 const copyBtn = (text) => `<button type="button" class="conn-copy" data-copy="${esc(text)}">Copy</button>`;
@@ -189,7 +188,7 @@ async function generateAccounts({ branches } = {}) {
   const signal = controller.signal;
   startRun(chat, div);
   setSendState();
-  const paint = () => { if (current === chat) { renderCode(div, msg, true); scrollDown(); } };
+  const paint = () => { if (current === chat && div._msg !== msg) { renderCode(div, msg, true); scrollDown(); } };
   paint(); scrollDown(true);
   const history = [{ role: 'system', content: accountsSystemPrompt() + await skillsPromptPart(chat, 'accounts') }];
   for (const m of chat.messages) {

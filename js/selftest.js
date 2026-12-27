@@ -349,6 +349,78 @@
       assert(!calls.slice(n).some((c) => c.url.startsWith('/api/chat') && c.body?.format && String(c.body?.messages?.at(-1)?.content || '').includes("The user's message")), 'memory learning ran after a stopped reply');
     });
 
+    await test('Start screen: choosing where Qwen works changes the page, and a starter fills the box', async () => {
+      newChat();
+      const pressed = () => document.querySelector('#modes [aria-pressed="true"]')?.dataset.mode;
+      assert(pressed() === 'chat', `a new chat starts in "${pressed()}"`);
+      document.querySelector('[data-mode="project"]').click();
+      assert(codeRootNow() === ':new' && !$('#project-pick').hidden, 'the project choices are not shown');
+      document.querySelector('[data-mode="mac"]').click();
+      assert(codeRootNow() === ':mac' && pressed() === 'mac', 'Your Mac was not chosen');
+      const n = calls.filter((c) => c.url.startsWith('/api/chat')).length, chip = document.querySelector('#chips .chip');
+      chip.click();
+      assert(els.input.value === chip.textContent, 'the starter did not fill the message box');
+      assert(calls.filter((c) => c.url.startsWith('/api/chat')).length === n, 'the starter was sent without asking');
+      els.input.value = ''; autosize();
+      document.querySelector('[data-mode="chat"]').click();
+      assert(!codeRootNow() && pressed() === 'chat', 'could not go back to Chat');
+    });
+
+    await test('Answer options: picking one yourself stops Auto and turns only that one on', async () => {
+      setAuto(true); setWeb(true); setVerify(true); setThink(false);
+      $('#verify-btn').click();
+      const s = [settings.auto, settings.web, settings.verify, settings.think];
+      await sleep(20);
+      const label = $('#tools-label').textContent;
+      setAuto(false); setWeb(false); setVerify(false);
+      assert(String(s) === 'false,false,true,false', `auto, web, verify, think = ${s}`);
+      assert(label === 'Check facts', `the button says "${label}"`);
+    });
+
+    await test('Models: names are readable and models that cannot chat are hidden', async () => {
+      assert(modelLabel('qwen3.8:27b') === 'Qwen 3.8 27B' && modelLabel('qwen3-coder-128k:latest') === 'Qwen 3 Coder 128K', `got "${modelLabel('qwen3.8:27b')}", "${modelLabel('qwen3-coder-128k:latest')}"`);
+      assert(![...els.model.options].some((o) => /embed/i.test(o.value)), 'an embedding model is offered');
+    });
+
+    await test('Steps: finished work folds away, the answer stays, and you are told when your OK is needed', async () => {
+      newChat(); setCodeRoot('/tmp/qwen-selftest');
+      agentScript = [{ content: '', tool_calls: [{ function: { name: 'write_file', arguments: { path: 'a.txt', content: 'hi' } } }] }, { content: 'I made a.txt.' }];
+      send('Make a.txt');
+      const card = await until(() => document.querySelector('.tool.ask'), 'the approval card');
+      const chat = current;
+      updateFloating();
+      assert(document.title.startsWith('Needs your OK'), 'the tab title does not say so');
+      newChat(); updateFloating();
+      assert(!$('#waiting').hidden && $('#waiting').textContent.includes(chat.title), 'no notice in another chat');
+      $('#waiting').click();
+      assert(current === chat, 'the notice did not open the chat');
+      document.querySelector('.tool.ask [data-approve="once"]').click();
+      await finished(); updateFloating();
+      const fold = document.querySelector('.steps');
+      assert(fold && !fold.open && fold.querySelector('.tool'), `the steps are not folded (${fold ? 'open: ' + fold.open : 'no fold'}): ${els.messages.innerText.slice(0, 200)}`);
+      assert([...document.querySelectorAll('.a-body > .content')].some((x) => x.textContent.includes('I made a.txt')), 'the answer is hidden in the fold');
+      assert(document.querySelector('.changed')?.textContent.includes('a.txt'), 'the changed file is not listed');
+      assert(!document.title.startsWith('Needs') && $('#waiting').hidden, 'the notice stayed after the OK');
+    });
+
+    await test('Deleting a chat can be undone', async () => {
+      newChat(); send('Keep me'); await finished();
+      const c = current, item = document.querySelector('.chat-item.active');
+      item.querySelector('.del').click();
+      assert(!chats.includes(c) && !current, 'the chat was not deleted');
+      $('#toast button').click();
+      assert(chats.includes(c) && current === c, 'Undo did not bring it back');
+    });
+
+    await test('Menus: Escape closes the menu and returns to its button', async () => {
+      $('#add-btn').click();
+      assert($('#add-menu').classList.contains('open'), 'the menu did not open');
+      $('#tools-btn').click();
+      assert(!$('#add-menu').classList.contains('open'), 'two menus open at once');
+      dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      assert(!document.querySelector('.menu.open') && document.activeElement === $('#tools-btn'), 'Escape did not close it');
+    });
+
     await test('No errors in the page during the test', async () => {
       assert(!errors.length, errors.slice(0, 3).join(' | '));
     });
