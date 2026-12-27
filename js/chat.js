@@ -63,28 +63,23 @@ async function generate({ branches, prev } = {}) {
   startRun(chat, div);
   setSendState();
 
-  const history = chat.messages.map(toApi);
-  const system = [settings.shareTime !== false && dateTimeContext(), (settings.systemPrompt || '').trim()]
-    .filter(Boolean).join('\n\n') + await skillsPromptPart(chat, 'chat');
-  if (system.trim()) history.unshift({ role: 'system', content: system.trim() });
   const started = Date.now();
   let thinkEnd = null;
   let frame = null;
   const paint = () => { frame = null; if (current === chat && div._msg !== msg) { updateAssistant(div, msg, true); scrollDown(); } };
 
-  // Memory: bring in what you've told Qwen before, if it's relevant to this message
+  // The conversation (its older part as notes if it is long), plus what Qwen should know from before
   const lastUserText = chat.messages.filter((m) => m.role === 'user').at(-1)?.content || '';
-  if (memOn() && memories.length) {
-    try {
-      const used = await recallMemories(history, lastUserText, controller.signal, paint, msg);
-      if (used.length) {
-        msg.memUsed = used.map(({ id, text }) => ({ id, text }));
-        const note = `Things you remember about the user from earlier conversations (use them only where they help; don't recite them or say you remembered unless it's natural):\n${used.map((m) => `- ${m.text}`).join('\n')}`;
-        if (history[0]?.role === 'system') history[0] = { role: 'system', content: history[0].content + '\n\n' + note };
-        else history.unshift({ role: 'system', content: note });
-      }
-    } catch (err) { if (err.name === 'AbortError') { /* stopped: the reply below is aborted too */ } }
+  let history = [];
+  try {
+    const fit = await fitChat(chat, lastUserText, controller.signal, paint, msg);
+    const known = await contextNotes(chat, fit.messages, lastUserText, controller.signal, paint, msg);
+    const system = [settings.shareTime !== false && dateTimeContext(), known, (settings.systemPrompt || '').trim(), fit.notes]
+      .filter(Boolean).join('\n\n') + await skillsPromptPart(chat, 'chat');
+    history = [...(system.trim() ? [{ role: 'system', content: system.trim() }] : []), ...fit.messages];
+  } catch (err) {  // stopped, or the model could not be reached: the reply below says so
     delete msg.status;
+    history = chat.messages.slice(-6).map(toApi);
   }
 
   // Auto: decide per message whether to search, fact-check, think, or ask a clarifying question
@@ -117,7 +112,7 @@ async function generate({ branches, prev } = {}) {
       if (data.message?.thinking) msg.thinking += data.message.thinking;
       if (data.message?.content) {
         if (msg.thinking && !thinkEnd) { thinkEnd = Date.now(); msg.thinkSecs = Math.max(1, Math.round((thinkEnd - started) / 1000)); }
-        msg.content += data.message.content;
+        msg.content = dropThinkTag(msg.content + data.message.content);
       }
       if (data.done && data.eval_count && data.eval_duration) msg.tps = (data.eval_count / (data.eval_duration / 1e9)).toFixed(1);
       if (!frame) frame = requestAnimationFrame(paint);
@@ -151,7 +146,7 @@ async function generate({ branches, prev } = {}) {
   }
   if (msg.thinking && !msg.thinkSecs) msg.thinkSecs = Math.max(1, Math.round((Date.now() - started) / 1000));
   if (!msg.content && !msg.error) msg.content = '*(stopped)*';
-  msg.content = msg.content.trim();
+  msg.content = endThinkTag(msg.content);
   if (!msg.thinking) delete msg.thinking;
 
   if (!msg.error) {
@@ -182,10 +177,25 @@ async function generate({ branches, prev } = {}) {
   endRun();
   setSendState();
   // Memory: learn from what you said, in the background (the reply is already done; not for a stopped reply)
-  if (!msg.error && !stopped && lastUserText && memOn()) learnFromTurn(lastUserText, msg, chat);
+  if (!msg.error && !stopped) afterReply(lastUserText, msg, chat);
+}
+
+// In the background, once a reply is done: remember lasting facts, and index the chat for later
+async function afterReply(lastUserText, msg, chat) {
+  if (lastUserText && memOn()) await learnFromTurn(lastUserText, msg, chat);
+  if (!controller) await digestAhead(chat);
+  if (!controller) tidyIndex();
 }
 
 function stopStreaming() { if (controller) controller.abort(); }
+
+// Now and then the model writes its reply, a stray "</think>", and the reply again: keep the last one
+function dropThinkTag(s) {
+  const i = s.lastIndexOf('</think>');
+  if (i < 0) return s;
+  return s.slice(i + 8).trim() ? s.slice(i + 8).trimStart() : s;
+}
+const endThinkTag = (s) => dropThinkTag(s).replace(/<\/think>/g, '').trim();
 
 // Stream an Ollama /api/chat reply, calling onData for every chunk. Returns the final chunk (done_reason etc.).
 async function streamChat(body, signal, onData) {
@@ -218,8 +228,8 @@ async function streamChat(body, signal, onData) {
 // Thinking gets a fixed token budget, and a context window with room for it on top of the conversation.
 const THINK_BUDGET = 16000, RESCUE_TOKENS = 2000, RESCUE_TAIL = 12000;
 function thinkOptions(history) {
-  const max = modelCaps[els.model.value + ':ctx'] || 40960;
-  const promptTokens = history.reduce((n, m) => n + m.content.length, 0) / 3;
+  const max = maxWindow();
+  const promptTokens = tokensOf(history);
   const need = promptTokens + THINK_BUDGET + 1024;
   const num_ctx = [16384, 32768].find((t) => need <= t && t <= max) || max;
   return { num_ctx, num_predict: Math.max(1024, Math.min(THINK_BUDGET, Math.floor(num_ctx - promptTokens - 1024))) };

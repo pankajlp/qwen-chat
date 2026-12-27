@@ -249,6 +249,10 @@
           <input type="checkbox" id="mem-on" />
           <span>Remember things about me across chats<small>Qwen saves lasting facts you mention (name, job, preferences…) and uses them when relevant. Stored only in this browser; sensitive topics are skipped unless you ask.</small></span>
         </label>
+        <label class="check" style="margin: 0; padding: 0; border: 0;">
+          <input type="checkbox" id="past-on" />
+          <span>Look in my earlier chats<small>When you mention something from before, Qwen finds it in the chats saved in this browser and says which one it used.</small></span>
+        </label>
         <div class="mem-list" id="mem-list"></div>
         <div class="cal-actions"><button type="button" class="btn" id="mem-clear">Forget everything</button><span class="mem-note" id="mem-count"></span></div>
       </div>
@@ -274,6 +278,7 @@
 <script src="js/attachments.js"></script>
 <script src="js/voice.js"></script>
 <script src="js/memory.js"></script>
+<script src="js/context.js"></script>
 <script src="js/talk.js"></script>
 <script src="js/export-import.js"></script>
 <script src="js/web-search.js"></script>

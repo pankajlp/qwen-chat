@@ -155,6 +155,7 @@ function renderList() {
       chats = chats.filter((x) => x.id !== c.id);
       save();
       if (wasOpen) newChat(); else renderList();
+      tidyIndex();
       toast('Chat deleted', { label: 'Undo', run: () => {
         if (chats.some((x) => x.id === c.id)) return;
         chats.splice(Math.min(at, chats.length), 0, c);
@@ -437,7 +438,7 @@ function updateAssistant(div, m, live) {
   else if (m.content) html += `<div class="content">${linkCitations(renderMarkdown(m.content), m.sources)}</div>`;
   if (!live && m.sources?.length) html += sourcesList(m.sources);
   if (live && m.verifyStatus) html += `<div class="verify-live"><span class="spinner"></span>${esc(m.verifyStatus)}</div>`;
-  if (!live && (m.memUsed?.length || m.memSaved?.length)) html += memoryLine(m);
+  if (!live && hasMemoryLine(m)) html += memoryLine(m);
   if (!live && m.consistency) html += consistPanel(m.consistency);
   if (!live && (m.checks || m.verifyError)) html += checksPanel(m);
   if (live && !m.error && !m.status && !m.verifyStatus && !(m.thinking && !m.content)) html += '<span class="cursor"></span>';

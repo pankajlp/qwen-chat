@@ -296,9 +296,8 @@ How to work:
 }
 
 function codeCtx(messages) {
-  const chars = messages.reduce((n, m) => n + (m.content || '').length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0);
-  const need = chars / 3 + 8192;
-  const max = modelCaps[els.model.value + ':ctx'] || 40960;
+  const need = messages.reduce((n, m) => n + tokensIn(m.content) + (m.tool_calls ? tokensIn(JSON.stringify(m.tool_calls)) : 0), 0) + 8192;
+  const max = maxWindow();
   for (const tier of [32768, 65536]) if (need <= tier) return Math.min(tier, max);
   return Math.min(max, 65536);  // larger windows need far more memory than this Mac should spend
 }
@@ -372,7 +371,7 @@ async function codeTurn(history, msg, paint, signal, tools = CODE_TOOLS) {
       awake();
       if (data.error) throw new Error(data.error);
       if (data.message?.thinking) { msg.liveThinking = true; thinking += data.message.thinking; }
-      if (data.message?.content) { step.content += data.message.content; msg.liveThinking = false; }
+      if (data.message?.content) { step.content = dropThinkTag(step.content + data.message.content); msg.liveThinking = false; }
       if (data.message?.tool_calls) calls.push(...data.message.tool_calls);
       if (data.done && data.eval_count && data.eval_duration) msg.tps = (data.eval_count / (data.eval_duration / 1e9)).toFixed(1);
       if (data.done) last = data;
@@ -533,9 +532,11 @@ async function generateCode({ branches, prev } = {}) {
     if (r.error) { msg.error = `Couldn't create the project folder: ${r.error}`; }
     else { chat.code.root = r.root; msg.created = r.root; save(); if (current === chat) updateCodeUI(); }
   }
-  const skillPart = await skillsPromptPart(chat, 'code');
+  const lastUserText = chat.messages.filter((m) => m.role === 'user').at(-1)?.content || '';
+  const known = await toolChatContext(chat, lastUserText, signal, paint, msg);
+  const skillPart = known.text + await skillsPromptPart(chat, 'code');
   const history = [{ role: 'system', content: codeSystemPrompt(chat.code.root) + skillPart }];
-  for (const m of chat.messages) {
+  for (const m of chat.messages.slice(known.from)) {
     if (m.role === 'assistant' && m.trail) { history.push(...m.trail); if (m.content) history.push({ role: 'assistant', content: m.content }); }
     else history.push(toApi(m));
   }
@@ -609,9 +610,11 @@ async function generateCode({ branches, prev } = {}) {
   div._msg = msg;
   save();
   if (current === chat) renderCode(div, msg, false);
+  const stopped = !!controller?.signal.aborted;
   controller = null;
   endRun();
   setSendState();
+  if (!msg.error && !stopped) afterReply(lastUserText, msg, chat);
 }
 
 // Connector tools that send, invite or post: always shown in full and approved one by one
@@ -822,14 +825,15 @@ function renderCode(div, m, live) {
   html += work + answer;
   const changed = [...new Set(did.filter((s) => ['write_file', 'edit_file'].includes(s.name) && s.status === 'done').map((s) => s.args?.path).filter(Boolean))];
   if (!live && changed.length) html += `<p class="changed">Files changed: ${changed.map((p) => `<code>${esc(p)}</code>`).join(' ')}</p>`;
+  // An expired sign-in can only be fixed by the owner: put the way to do it right under the answer
+  if (!live && did.some((s) => s.status === 'error' && /sign-in has expired/.test(s.result || ''))) html += '<p class="sign-in-again"><button type="button" class="btn primary">Open Connected accounts</button></p>';
+  if (!live && hasMemoryLine(m)) html += memoryLine(m);
   if (m.rescued) html += `<div class="jev-note rescue-note">${RESCUE_NOTE}</div>`;
   if (m.error) html += `<div class="content error">⚠ ${esc(m.error)}</div>`;
   if (live && !m.error) {
-  // An expired sign-in can only be fixed by the owner: put the way to do it right under the answer
-  if (!live && did.some((s) => s.status === 'error' && /sign-in has expired/.test(s.result || ''))) html += '<p class="sign-in-again"><button type="button" class="btn primary">Open Connected accounts</button></p>';
     const waiting = m.steps.at(-1);
     if (!waiting || waiting.type === 'tool' && waiting.status === 'done' || waiting.type === 'tool' && waiting.status === 'error' || m.liveThinking)
-      html += `<div class="code-live"><span class="spinner"></span>${m.planning ? 'Planning…' : m.liveThinking ? 'Thinking…' : 'Working…'}${m.stalled ? ' The model has not answered for a while. If another big AI app is running (an image or video render, for example), the Mac may be out of memory: this continues when it finishes, or press Stop.' : ''}</div>`;
+      html += `<div class="code-live"><span class="spinner"></span>${m.status ? esc(m.status) : m.planning ? 'Planning…' : m.liveThinking ? 'Thinking…' : 'Working…'}${m.stalled ? ' The model has not answered for a while. If another big AI app is running (an image or video render, for example), the Mac may be out of memory: this continues when it finishes, or press Stop.' : ''}</div>`;
     else if (waiting.type === 'text') html += '<span class="cursor"></span>';
   }
   if (!live) {
@@ -852,8 +856,8 @@ function renderCode(div, m, live) {
     if (v) { actions.prepend(v); actions.classList.add('has-versions'); }
     const t = timeEl(m);
     if (t) actions.appendChild(t);
+    if (body.querySelector('.sign-in-again')) body.querySelector('.sign-in-again .btn').onclick = openConnectors;
     body.querySelector('.copy-msg').onclick = (e) => copyText(m.content, e.currentTarget, false);
     body.querySelector('.retry').onclick = () => regenerate(div);
   }
 }
-    if (body.querySelector('.sign-in-again')) body.querySelector('.sign-in-again .btn').onclick = openConnectors;

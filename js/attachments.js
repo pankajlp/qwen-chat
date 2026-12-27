@@ -190,9 +190,8 @@ function toApi(m) {
 
 // Pick a context window big enough for the conversation (tiered so the model isn't reloaded every message)
 function contextSize(messages) {
-  const chars = messages.reduce((n, m) => n + m.content.length, 0);
-  const need = chars / 3 + 4096;
-  const max = modelCaps[els.model.value + ':ctx'] || 40960;
+  const need = tokensOf(messages) + 4096;
+  const max = maxWindow();
   for (const tier of [8192, 16384, 32768]) if (need <= tier) return Math.min(tier, max);
   return max;
 }

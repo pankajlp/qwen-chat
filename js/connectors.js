@@ -194,8 +194,10 @@ async function generateAccounts({ branches } = {}) {
   setSendState();
   const paint = () => { if (current === chat && div._msg !== msg) { renderCode(div, msg, true); scrollDown(); } };
   paint(); scrollDown(true);
-  const history = [{ role: 'system', content: accountsSystemPrompt() + await skillsPromptPart(chat, 'accounts') }];
-  for (const m of chat.messages) {
+  const lastUserText = chat.messages.filter((m) => m.role === 'user').at(-1)?.content || '';
+  const known = await toolChatContext(chat, lastUserText, signal, paint, msg);
+  const history = [{ role: 'system', content: accountsSystemPrompt() + known.text + await skillsPromptPart(chat, 'accounts') }];
+  for (const m of chat.messages.slice(known.from)) {
     if (m.role === 'assistant' && m.trail) { history.push(...m.trail); if (m.content) history.push({ role: 'assistant', content: m.content }); }
     else history.push(toApi(m));
   }
@@ -249,8 +251,10 @@ async function generateAccounts({ branches } = {}) {
   div._msg = msg;
   save();
   if (current === chat) renderCode(div, msg, false);
+  const stopped = !!controller?.signal.aborted;
   controller = null;
   endRun();
   setSendState();
+  if (!msg.error && !stopped) afterReply(lastUserText, msg, chat);
 }
 refreshConnectors();

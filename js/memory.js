@@ -113,8 +113,10 @@ async function recallMemories(history, latest, signal, paint, msg) {
   return used;
 }
 
+const hasMemoryLine = (m) => !!(m.memUsed?.length || m.memSaved?.length || m.pastUsed?.length);
 function memoryLine(m) {
   const parts = [];
+  if (m.pastUsed?.length) parts.push(`<span>Looked in ${m.pastUsed.slice(0, 3).map((c) => (chats.some((x) => x.id === c.id) ? `<button type="button" class="mem-chat" data-chat="${esc(c.id)}">${esc(c.title)}</button>` : esc(c.title))).join(', ')}</span>`);
   if (m.memUsed?.length) parts.push(`<span class="mem-used" title="${esc(m.memUsed.map((x) => '• ' + x.text).join('\n'))}">🧠 Used ${m.memUsed.length} memor${m.memUsed.length === 1 ? 'y' : 'ies'}</span>`);
   for (const s of m.memSaved || []) {
     const still = memories.some((x) => x.id === s.id);
@@ -138,7 +140,13 @@ els.messages.addEventListener('click', (e) => {
   toast('Forgotten');
 });
 
+els.messages.addEventListener('click', (e) => {
+  const b = e.target.closest('.mem-chat');
+  if (b) openChat(b.dataset.chat);
+});
+
 function renderMemorySettings() {
+  $('#past-on').checked = settings.pastChats !== false;
   $('#mem-on').checked = memOn();
   const list = $('#mem-list');
   list.innerHTML = '';
@@ -154,6 +162,11 @@ function renderMemorySettings() {
   $('#mem-clear').disabled = !memories.length;
 }
 $('#mem-on').onchange = () => { settings.memory = $('#mem-on').checked; saveSettings(); toast(settings.memory ? 'Memory on' : 'Memory off — nothing new will be saved or used'); };
+$('#past-on').onchange = () => {
+  settings.pastChats = $('#past-on').checked; saveSettings();
+  if (settings.pastChats) tidyIndex(); else clearIndex();
+  toast(settings.pastChats ? 'Qwen can look in your earlier chats' : 'Qwen won’t look in your earlier chats');
+};
 $('#mem-clear').onclick = () => {
   if (!confirm(`Forget all ${memories.length} memories? This can’t be undone.`)) return;
   memories = [];

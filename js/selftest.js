@@ -30,7 +30,7 @@
   const savedSettings = JSON.parse(JSON.stringify(settings));
   const realFetch = window.fetch;
   chats = []; current = null; renderList();
-  Object.assign(settings, { auto: false, verify: false, web: false, memory: false, think: false, jev: false, accounts: false, skillsOff: [] });
+  Object.assign(settings, { auto: false, verify: false, web: false, memory: false, think: false, jev: false, accounts: false, pastChats: false, skillsOff: [] });
 
   // ---- fake model and server
   const calls = [];
@@ -68,6 +68,12 @@
       if (body?.stream === false) return json({ message: { content: 'Hello from the self-test model.' }, logprobs: [] });
       return ndjson([{ message: { content: 'Hello from ' } }, { message: { content: 'the self-test model.' } }, { done: true, eval_count: 6, eval_duration: 1e8 }]);
     }
+    if (u.startsWith('/api/embed'))  // fake meaning: each word lights up one place in the vector
+      return json({ embeddings: body.input.map((s) => {
+        const v = new Array(64).fill(0);
+        for (const w of sigTokens(s.replace(/^search_\w+: /, ''))) v[[...w].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 64, 7)] = 1;
+        const n = Math.hypot(...v) || 1; return v.map((x) => x / n);
+      }) });
     if (u.startsWith('/code/mac-permissions')) return json({ built: true, accessibility: false, screen: false });
     if (u.startsWith('/code/tool') && body?.root === ':mac') {
       const n = body.name;
@@ -252,12 +258,6 @@
       settings.accounts = false; fakeConn = null;
     });
 
-    await test('Accounts: a reply cut off by the thinking budget is rescued too', async () => {
-      fakeConn = { providers: [{ id: 'google', name: 'Google', products: 'Gmail', configured: true, connected: true, account: 'me@test', redirect_uri: '', secret: 'required', scopes: [] }],
-        tools: [{ type: 'function', function: { name: 'gmail_search', description: 'search', parameters: { type: 'object', properties: {} } } }], write_tools: [], can_connect: true };
-      await refreshConnectors();
-      const savedCaps = modelCaps[els.model.value];
-      modelCaps[els.model.value] = ['completion', 'tools', 'thinking'];
     await test('Accounts: emails are signed with your name, and an expired sign-in shows how to fix it', async () => {
       const google = { id: 'google', name: 'Google', products: 'Gmail', configured: true, connected: true, expired: true, account: 'me@test', redirect_uri: '', secret: 'required', scopes: [] };
       fakeConn = { providers: [google], tools: [], write_tools: [], can_connect: true, user: 'Asha Rao' };
@@ -280,6 +280,12 @@
       fakeConn = null;
     });
 
+    await test('Accounts: a reply cut off by the thinking budget is rescued too', async () => {
+      fakeConn = { providers: [{ id: 'google', name: 'Google', products: 'Gmail', configured: true, connected: true, account: 'me@test', redirect_uri: '', secret: 'required', scopes: [] }],
+        tools: [{ type: 'function', function: { name: 'gmail_search', description: 'search', parameters: { type: 'object', properties: {} } } }], write_tools: [], can_connect: true };
+      await refreshConnectors();
+      const savedCaps = modelCaps[els.model.value];
+      modelCaps[els.model.value] = ['completion', 'tools', 'thinking'];
       settings.accounts = true; settings.think = true;
       newChat(); send('LONGTHINK what is the total?');
       await finished();
@@ -481,6 +487,70 @@
       assert(!document.querySelector('.menu.open') && document.activeElement === $('#tools-btn'), 'Escape did not close it');
     });
 
+    const systemSent = () => calls.filter((c) => c.url.startsWith('/api/chat') && c.body?.stream).at(-1)?.body.messages[0]?.content || '';
+    const oldChat = (id, title, said, reply) => ({ id, title, created: Date.now() - 2 * 864e5, messages: [{ role: 'user', content: said, time: Date.now() - 2 * 864e5 }, { role: 'assistant', content: reply, time: Date.now() - 2 * 864e5 }] });
+    await test('Earlier chats: a message that points back gets the right excerpt', async () => {
+      settings.pastChats = true;
+      chats = [oldChat('p1', 'Goa trip', 'Which hotel for the Goa trip? We decided on the hotel Casa Lila', 'Casa Lila it is.'), oldChat('p2', 'Bread', 'Banana bread recipe', 'Mash three bananas.')];
+      newChat(); send('Which hotel did we decide on for the Goa trip?'); await finished();
+      assert(systemSent().includes('Casa Lila') && systemSent().includes('title="Goa trip"'), 'the excerpt was not given to the model');
+      const link = els.messages.querySelector('.mem-chat');
+      assert(link?.textContent === 'Goa trip', 'the reply does not say which chat was used');
+      link.click(); assert(current?.id === 'p1', 'the chat name does not open the chat');
+      await tidyIndex(); await indexing;
+      const keys = await vecStore('readonly', (s) => s.getAllKeys());
+      assert(keys?.length && keys.every((k) => typeof k === 'number'), 'the index holds something other than fingerprints');
+    });
+    await test('Earlier chats: a decision made later in the same chat comes along', async () => {
+      settings.pastChats = true;
+      const c = oldChat('p3', 'Goa trip', 'Which hotel for the Goa trip did we look at', 'Casa Lila or Banyan House.');
+      c.messages.push({ role: 'user', content: 'The second sounds perfect, thanks', time: 5 }, { role: 'assistant', content: 'Booked in the notes.', time: 6 });
+      chats = [c, oldChat('p2', 'Bread', 'Banana bread recipe', 'Mash three bananas.')];
+      const m = {}, text = await recallPast({ messages: [] }, 'Which hotel did we decide on for the Goa trip?', new AbortController().signal, m);
+      assert(text.indexOf('Banyan House') >= 0 && text.indexOf('The second sounds perfect') > text.indexOf('Banyan House'), 'the later message is missing or out of order');
+      assert(m.pastUsed.length === 1, 'an unrelated chat was used');
+    });
+    await test('Earlier chats: turned off, nothing is looked up and the index is emptied', async () => {
+      settings.pastChats = false; await clearIndex();
+      const n = calls.length;
+      newChat(); send('Which hotel did we decide on for the Goa trip?'); await finished(); await sleep(50);
+      assert(!systemSent().includes('Casa Lila') && !calls.slice(n).some((c) => c.url.startsWith('/api/embed')), 'it still looked in earlier chats');
+      assert(!(await vecStore('readonly', (s) => s.getAllKeys()))?.length, 'the index was not emptied');
+    });
+    await test('Memory and earlier chats also work with connected accounts and on your Mac', async () => {
+      settings.pastChats = true;
+      chats = [oldChat('p1', 'Goa trip', 'Which hotel for the Goa trip? We decided on the hotel Casa Lila', 'Casa Lila it is.')];
+      const signal = new AbortController().signal, chat = { id: 'x', messages: [{ role: 'user', content: 'Which hotel did we decide on for the Goa trip?', time: 1 }] };
+      const k = await toolChatContext(chat, chat.messages[0].content, signal, () => {}, {});
+      assert(k.text.includes('Casa Lila') && k.from === 0, 'no excerpt for chats that use tools');
+      for (const f of [generateAccounts, generateCode]) assert(/toolChatContext/.test(f.toString()) && /afterReply/.test(f.toString()), `${f.name} does not use it`);
+    });
+    await test('Long chats: older messages become notes, exact passages are found, the window stays small', async () => {
+      const filler = 'Paper moved along trade routes and mills kept records of rags and water. '.repeat(45), messages = [];
+      for (let i = 0; i < 40; i++) messages.push({ role: 'user', content: i ? `Go on, part ${i}` : 'My flight number is 6E-2743 on 9 March', time: i * 2 + 1 }, { role: 'assistant', content: filler, time: i * 2 + 2 });
+      const chat = { id: 'long', title: 'Paper', created: 1, messages: [...messages, { role: 'user', content: 'What is my flight number?', time: 999 }] };
+      const signal = new AbortController().signal, fit = await fitChat(chat, 'What is my flight number?', signal, () => {}, {});
+      assert(fit.from > 0 && fit.messages.length === chat.messages.length - fit.from, 'nothing was summed up');
+      assert(fit.messages.at(-1).content === 'What is my flight number?' && fit.messages[0].role === 'user', 'the newest messages were not kept whole');
+      assert(fit.notes.includes('6E-2743'), 'the exact passage was not found');
+      assert(contextSize([{ role: 'system', content: fit.notes }, ...fit.messages]) <= 32768, 'the window is still too large');
+      const n = calls.filter((c) => c.url.startsWith('/api/chat')).length;
+      await fitChat(chat, 'What is my flight number?', signal, () => {}, {});
+      assert(calls.filter((c) => c.url.startsWith('/api/chat')).length === n, 'the notes were written again though nothing changed');
+      chat.messages[2] = { ...chat.messages[2], content: 'Edited to something else' };
+      await fitChat(chat, 'What is my flight number?', signal, () => {}, {});
+      assert(calls.filter((c) => c.url.startsWith('/api/chat')).length > n, 'an edited older message did not refresh the notes');
+      delete chat.digest; await digestAhead(chat);
+      const m = calls.filter((c) => c.url.startsWith('/api/chat')).length;
+      await fitChat(chat, 'What is my flight number?', signal, () => {}, {});
+      assert(chat.digest && calls.filter((c) => c.url.startsWith('/api/chat')).length === m, 'notes made ahead of time were not used');
+      assert(contextSize([{ role: 'user', content: 'x'.repeat(2e6) }]) <= MAX_WINDOW, 'the window is not capped');
+      settings.pastChats = false;
+    });
+    await test('A stray </think> in a reply is dropped', async () => {
+      assert(endThinkTag('Canberra.\n</think>\n\nIt is Canberra.') === 'It is Canberra.' && endThinkTag('Canberra.\n</think>') === 'Canberra.' && endThinkTag('plain') === 'plain', 'the tag was kept');
+    });
+
     await test('No errors in the page during the test', async () => {
       assert(!errors.length, errors.slice(0, 3).join(' | '));
     });
@@ -494,6 +564,7 @@
     Object.assign(settings, savedSettings);
     chats = store.get('qc.chats', []); current = null; codeDraft = null;
     renderList(); newChat(); updateCodeUI(); updateAccountsUI(); refreshConnectors();
+    embedOff = false; await indexing; tidyIndex();
   }
   // Check the restore stuck (nothing late wrote test data back)
   const lateWrites = [], realSet = Storage.prototype.setItem;

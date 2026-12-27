@@ -17,7 +17,9 @@ on your own machine.
   confidence highlights.
 - **Voice input** and a hands-free **talk** mode. Speech is transcribed on the GPU with
   `mlx_whisper`, or in the browser with Whisper/ONNX as a fallback.
-- **Memory:** facts the model remembers about you, stored in your browser.
+- **Memory:** facts the model remembers about you, stored in your browser and used in every kind of chat.
+- **Earlier chats:** mention something from before and the model finds it in your saved chats and names the one it used (searched by meaning with Ollama's `nomic-embed-text` if installed, otherwise by words). Can be turned off.
+- **Long chats:** the older part is kept as notes, with exact passages looked up when needed, so long chats stay within the memory of your computer.
 - **Three places to work**, chosen on the start screen or under the message box: **Chat**, **Your Mac**
   and a **project folder**. When a task is done, its steps fold away and the answer stays in view.
 - **Project folder** (Code mode in the source): the model can read and edit files in one project folder. Every change needs your

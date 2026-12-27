@@ -6,6 +6,7 @@
 .mem-line q { color: var(--text); }
 .mem-forget { font-size: 12px; color: var(--muted); text-decoration: underline; }
 .mem-forget:hover { color: var(--accent); }
+.mem-chat { font-size: inherit; padding: 0; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 .mem { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); font-size: 14px; }
 .mem-list { max-height: 180px; overflow-y: auto; margin: 8px 0; border: 1px solid var(--border); border-radius: 10px; }
 .mem-list:empty::before { content: "Nothing remembered yet."; display: block; padding: 10px 12px; color: var(--muted); font-size: 12.5px; }
