@@ -435,7 +435,7 @@ async function codeTool(chat, st, paint, signal) {
     if (!chat.code.allow?.[kind] || st.risky || st.askEach) {
       st.status = 'ask'; paint();
       const answer = await askApproval(st, signal);
-      if (answer === 'deny') { st.status = 'denied'; paint(); return 'The user declined this action. Do not try it again; ask what they would like instead.'; }
+      if (answer === 'deny') { st.status = 'denied'; paint(); return 'The user declined this action, so it was not done and nothing more runs in this reply. Do not try another way. Say briefly what was and was not done, and ask what they would like instead.'; }
       if (answer === 'always' && !st.risky && !st.askEach) { chat.code.allow = { ...(chat.code.allow || {}), [kind]: true }; save(); }
     }
     st.status = 'running'; paint();
@@ -458,6 +458,12 @@ function dropOldScreenshots(history) {
   const idx = history.map((m, i) => (m.images ? i : -1)).filter((i) => i >= 0);
   for (const i of idx.slice(0, -1)) { delete history[i].images; history[i].content = '(an earlier screenshot, removed to save space)'; }
 }
+
+// A "no" ends the work in this reply. Told only not to retry, the model may look for another way to do
+// the same thing, so it gets no more tools: it can only answer and ask what the user would like.
+const saidNo = (msg) => msg.steps.some((x) => x.type === 'tool' && x.status === 'denied');
+const NOT_RUN = 'Not run: the user declined a step, so nothing more runs in this reply. Say briefly what was and was not done, and ask what they would like instead.';
+const NO_ANSWER = 'I stopped there because you said no. What would you like me to do instead?';
 
 // Before Qwen's final answer: send it back once if its plan still has open steps, or if it changed
 // something and never looked at the result afterwards.
@@ -494,7 +500,7 @@ async function codePlanFirst(chat, msg, paint, signal) {
     const j = await ollamaChat({
       messages: [
         { role: 'system', content: 'You plan coding and research tasks for an agent that can read/write files, run commands, search the web and download files in a project folder. Reply with JSON only: {"steps": ["short step", ...]} with 2 to 8 concrete steps in order. If the request is a simple question or a single small action, reply {"steps": []}.' },
-        { role: 'user', content: `${prior}${chat.code.root === MAC ? "Working on the user's whole Mac: home folder, websites in its own browser, apps (opening, clicking, typing), Calendar, Reminders, Notes, clipboard, Shortcuts, screenshots." : 'Project folder: ' + chat.code.root}\n\nRequest:\n${ask.slice(0, 4000)}` },
+        { role: 'user', content: `${prior}${chat.code.root === MAC ? "Working on the user's whole Mac: home folder, websites in its own browser, apps (opening, clicking, typing), Calendar, Reminders, Notes, clipboard, Shortcuts, screenshots. It reads and adds calendar events, reminders and notes directly with its own tools, so never plan to open or click through those apps for that; adding one is a single small action." : 'Project folder: ' + chat.code.root}\n\nRequest:\n${ask.slice(0, 4000)}` },
       ],
       format: 'json', options: { num_ctx: codeCtx([]), temperature: 0.2 },  // same window as the work that follows, so the model isn't loaded twice
     }, signal);
@@ -548,7 +554,9 @@ async function generateCode({ branches, prev } = {}) {
         history[0] = { role: 'system', content: codeSystemPrompt(chat.code.root) + skillPart + `\n\nYour current plan (update it with update_plan as you go):\n${plan}` };
       }
       dropOldScreenshots(history);
-      const turn = await codeTurn(history, msg, paint, signal, tools);
+      const refused = saidNo(msg);
+      const turn = await codeTurn(history, msg, paint, signal, refused ? [] : tools);
+      if (refused) { msg.content = turn.content || NO_ANSWER; finished = true; break; }
       if (!turn.tool_calls.length) {
         const nudge = !checked && finishCheck(chat, msg);
         if (nudge) {  // once per reply
@@ -565,6 +573,11 @@ async function generateCode({ branches, prev } = {}) {
         let args = tc.function?.arguments ?? {};
         if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
         const name = tc.function?.name || '?';
+        if (saidNo(msg)) {
+          const tm = { role: 'tool', tool_name: name, content: NOT_RUN };
+          history.push(tm); msg.trail.push(tm);
+          continue;
+        }
         // Loop guard: the same call over and over means the model is stuck
         const key = name + JSON.stringify(args);
         repeats = key === lastKey ? repeats + 1 : 0; lastKey = key;

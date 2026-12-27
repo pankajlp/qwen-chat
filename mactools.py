@@ -50,6 +50,9 @@ def hands(command, args=None, timeout=60):
         with open(out) as f:
             res = json.load(f)
     except subprocess.TimeoutExpired:
+        # Only `open` was stopped; the helper itself would keep running and hold up the next request.
+        # Its result path is unique, so this can only match this one run.
+        subprocess.run(["pkill", "-f", re.escape(out)], capture_output=True)
         raise ToolError(f"Qwen Hands took longer than {timeout}s")
     finally:
         if os.path.exists(out):
@@ -138,7 +141,13 @@ RISKY_LABEL = re.compile(r"\b(send|submit|post|publish|share|reply|buy|pay|purch
 
 
 def osa(source, timeout=60):
-    return hands("applescript", {"source": source}, timeout).get("result", "")
+    try:
+        return hands("applescript", {"source": source}, timeout).get("result", "")
+    except ToolError as e:
+        if "took longer" in str(e):
+            raise ToolError(f"The app did not answer within {timeout}s, so this may not have been done. "
+                            "It may be stuck: ask the user to quit and reopen it, then check before trying again.")
+        raise
 
 
 def q(s):
@@ -451,7 +460,7 @@ def mac_calendar_add(_root=None, title="", start="", end="", location="", notes=
         raise ToolError("give a title and a start like 2026-12-21 15:00 (or just a date for all day)")
     if dry_run:
         return {"preview": f"{title}\n{start}{' → ' + end if end else ''}" + (f"\n@ {location}" if location else "")
-                + (f"\nCalendar: {calendar}" if calendar else "") + (f"\n{notes}" if notes else ""), "summary": "Add a calendar event"}
+                + f"\nCalendar: {calendar or 'your default one'}" + (f"\n{notes}" if notes else ""), "summary": "Add a calendar event"}
     return hands("add_event", {"title": title, "start": start, "end": end, "location": location, "notes": notes, "calendar": calendar})["done"]
 
 

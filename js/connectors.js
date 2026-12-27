@@ -202,7 +202,9 @@ async function generateAccounts({ branches } = {}) {
     let finished = false, lastKey = '', repeats = 0;
     for (let i = 0; i < ACCOUNTS_MAX_STEPS && !finished; i++) {
       trimCodeHistory(history);
-      const turn = await codeTurn(history, msg, paint, signal, [...conn.tools, ...SKILL_TOOLS]);
+      const refused = saidNo(msg);
+      const turn = await codeTurn(history, msg, paint, signal, refused ? [] : [...conn.tools, ...SKILL_TOOLS]);
+      if (refused) { msg.content = turn.content || NO_ANSWER; finished = true; break; }
       if (!turn.tool_calls.length) { msg.content = turn.content; finished = true; break; }
       const am = { role: 'assistant', content: turn.content, tool_calls: turn.tool_calls };
       history.push(am); msg.trail.push(am);
@@ -210,6 +212,11 @@ async function generateAccounts({ branches } = {}) {
         let args = tc.function?.arguments ?? {};
         if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
         const name = tc.function?.name || '?';
+        if (saidNo(msg)) {
+          const tm = { role: 'tool', tool_name: name, content: NOT_RUN };
+          history.push(tm); msg.trail.push(tm);
+          continue;
+        }
         const key = name + JSON.stringify(args);
         repeats = key === lastKey ? repeats + 1 : 0; lastKey = key;
         if (repeats >= 2) {

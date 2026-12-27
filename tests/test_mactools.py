@@ -120,5 +120,25 @@ class PrivateFolders(unittest.TestCase):
         self.assertFalse(codetools.is_private(os.path.join(codetools.HOME, "Documents/ssh notes.txt")))
 
 
+class Helper(unittest.TestCase):
+    def test_a_helper_that_takes_too_long_is_stopped(self):
+        ran = []
+
+        def run(cmd, **k):
+            ran.append(cmd)
+            if cmd[0] == "open":
+                raise m.subprocess.TimeoutExpired(cmd, k["timeout"])
+        with mock.patch.object(m.subprocess, "run", run), mock.patch.object(m.os.path, "isdir", lambda p: True):
+            with self.assertRaisesRegex(ToolError, "quit and reopen"):
+                m.osa("x", timeout=1)
+        out = ran[0][ran[0].index("--args") + 1]
+        self.assertEqual(ran[1], ["pkill", "-f", m.re.escape(out)])  # this run's helper and no other
+
+    def test_a_new_event_says_which_calendar(self):
+        ask = lambda **k: m.mac_calendar_add(title="Tea", start="2027-03-03 15:00", **k)["preview"]
+        self.assertIn("Calendar: your default one", ask())
+        self.assertIn("Calendar: Home", ask(calendar="Home"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -64,7 +64,7 @@
         return ndjson([{ message: { thinking: 'Step 1… step 2… so the total is 42' } }, { done: true, done_reason: 'length', eval_count: 16000, eval_duration: 1e9 }]);
       if (body?.stream && lastText.includes('ran out of thinking time'))
         return ndjson([{ message: { content: 'From the work so far, the answer is 42.' } }, { done: true, done_reason: 'stop', eval_count: 9, eval_duration: 1e8 }]);
-      if (body?.tools?.length && agentScript.length) return ndjson([{ message: agentScript.shift() }, { done: true, eval_count: 5, eval_duration: 1e8 }]);
+      if ((body?.tools?.length || body?.messages?.some((m) => m.role === 'tool')) && agentScript.length) return ndjson([{ message: agentScript.shift() }, { done: true, eval_count: 5, eval_duration: 1e8 }]);
       if (body?.stream === false) return json({ message: { content: 'Hello from the self-test model.' }, logprobs: [] });
       return ndjson([{ message: { content: 'Hello from ' } }, { message: { content: 'the self-test model.' } }, { done: true, eval_count: 6, eval_duration: 1e8 }]);
     }
@@ -425,6 +425,20 @@
       assert(!press('Press Button "7" in Calculator', { id: 3, expect: '7', app: 'Calculator' }).includes('<pre>'), 'the press is described twice');
       assert(press('Press Button "7" in Calculator', { id: 3, expect: 'Button "7"', app: 'Calculator' }).includes('press <code>7</code>'), 'the button name is not tidy');
       assert(press('Press Button "Delete" in Calculator', { id: 3, expect: '7', app: 'Calculator' }).includes('Delete'), 'a preview that differs from the title was hidden');
+    });
+
+    await test('Saying no ends it: nothing else runs, even by another route', async () => {
+      newChat(); setCodeRoot('/tmp/qwen-selftest');
+      const write = (path) => ({ function: { name: 'write_file', arguments: { path, content: 'hi' } } });
+      agentScript = [
+        { content: '', tool_calls: [write('one.txt'), write('two.txt')] },
+        { content: 'Trying another way.', tool_calls: [write('three.txt')] }];
+      send('Make some files');
+      (await until(() => document.querySelector('.tool.ask'), 'the approval card')).querySelector('[data-approve="deny"]').click();
+      await finished();
+      const steps = current.messages.at(-1).steps.filter((x) => x.name === 'write_file');
+      assert(steps.length === 1 && steps[0].status === 'denied', `after the no: ${steps.map((x) => x.args.path + ' ' + x.status).join(', ')}`);
+      assert(!document.querySelector('.tool.ask'), 'it asked again');
     });
 
     await test('Deleting a chat can be undone', async () => {
