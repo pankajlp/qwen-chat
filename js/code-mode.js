@@ -685,7 +685,7 @@ function toolTitle(st) {
     case 'run_shortcut': return `Run the shortcut ${c(a.name)}`;
     case 'system_info': return 'Check the Mac (battery, disk, apps)';
     case 'ui_elements': return `Look at ${a.app ? c(a.app) : 'the app in front'}`;
-    case 'press_element': return `${a.how === 'double' ? 'Double-click' : a.how === 'right' ? 'Right-click' : 'Press'} ${c(a.expect || '#' + a.id)}${a.app ? ' in ' + c(a.app) : ''}`;
+    case 'press_element': return `${a.how === 'double' ? 'Double-click' : a.how === 'right' ? 'Right-click' : 'Press'} ${c(String(a.expect || '#' + a.id).replace(/^Button "(.+)"$/, '$1'))}${a.app ? ' in ' + c(a.app) : ''}`;
     case 'fill_field': return `Fill ${c(a.expect || '#' + a.id)}${a.app ? ' in ' + c(a.app) : ''}`;
     case 'click_at': return `Click at ${esc(String(a.x))}, ${esc(String(a.y))} (of 1000)`;
     case 'type_text': return `Type ${c(String(a.text || '').slice(0, 60))}${a.app ? ' in ' + c(a.app) : ''}`;
@@ -747,12 +747,20 @@ function askText(st) {
   return 'Nothing changes until you allow it.';
 }
 
+// True only when every word of the preview is already in the title, so nothing is ever left out
+function saysSame(preview, title) {
+  const words = (s) => s.toLowerCase().match(/[\p{L}\p{N}]+|[^\s\p{L}\p{N}"“”().,]/gu) || [];
+  const el = document.createElement('span'); el.innerHTML = title;
+  const said = new Set([...words(el.textContent), 'button']);
+  return !preview.includes('\n') && words(preview).every((w) => said.has(w));
+}
 function toolCard(st, i, open) {
   const ask = st.status === 'ask', conn = CONN_WRITE.has(st.name);
   const state = { running: '<span class="spinner"></span>', done: ICONS.check, error: 'Didn’t work', denied: 'You said no', ask: 'Needs your OK', stopped: 'Stopped' }[st.status] || '';
   let body = '';
   if (st.plan) body += `<ul class="plan">${st.plan.map((x) => `<li class="${x.status}">${esc(x.step)}</li>`).join('')}</ul>`;
   if (st.preview && conn) body += `<pre class="conn-preview">${esc(st.preview)}</pre>`;
+  else if (st.preview && ask && saysSame(st.preview, toolTitle(st))) body += ''; // the question already says it all
   else if (st.preview && (st.name === 'download_file' || !['write_file', 'edit_file', 'run_command'].includes(st.name))) body += `<pre>${esc(st.preview)}</pre>`;
   else if (st.preview && st.name !== 'run_command') body += `<pre>${colorDiff(st.preview)}</pre>`;
   if (st.image) body += `<img class="shot" alt="Screenshot Qwen took" src="data:image/jpeg;base64,${st.image}">`;

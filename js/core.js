@@ -216,7 +216,7 @@ function openChat(id) {
   if (liveRun?.chat === current && liveRun.div) els.messages.appendChild(liveRun.div);
   renderList();
   setSendState();
-  els.scroll.scrollTop = els.scroll.scrollHeight;
+  scrollDown(true);
   if (innerWidth < 760) setCollapsed(true);
 }
 

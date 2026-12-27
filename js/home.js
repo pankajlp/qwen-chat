@@ -89,8 +89,9 @@ updateToolsLabel();
 const PAGE_TITLE = document.title;
 function updateFloating() {
   const card = liveRun?.div?.querySelector('.tool.ask'), here = card && liveRun.chat === current;
-  const view = els.scroll.getBoundingClientRect(), at = here && card.getBoundingClientRect();
-  const seen = here && at.top < view.bottom - 60 && at.bottom > view.top + 60;
+  const view = els.scroll.getBoundingClientRect(), at = here && (card.querySelector('.approve') || card).getBoundingClientRect();
+  // Seen means you can reach its buttons, not just that its top edge shows
+  const seen = here && at.top >= view.top && at.bottom <= view.bottom + 8;
   const btn = $('#waiting'), text = here ? 'Qwen needs your OK' : `Qwen needs your OK in “${liveRun?.chat?.title || ''}”`;
   btn.hidden = !card || seen;
   if (card && btn.textContent !== text) btn.textContent = text;
@@ -103,9 +104,9 @@ $('#waiting').onclick = () => {
   const run = liveRun;
   if (!run) return;
   if (run.chat !== current) openChat(run.chat.id);
-  run.div.querySelector('.tool.ask')?.scrollIntoView({ block: 'center' });
+  run.div.querySelector('.tool.ask .approve')?.scrollIntoView({ block: 'center' });
   updateFloating();
 };
-$('#to-end').onclick = () => { els.scroll.scrollTop = els.scroll.scrollHeight; updateFloating(); };
+$('#to-end').onclick = () => { scrollDown(true); updateFloating(); };
 els.scroll.addEventListener('scroll', updateFloating, { passive: true });
 setInterval(updateFloating, 400);

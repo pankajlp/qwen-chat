@@ -403,6 +403,30 @@
       assert(!document.title.startsWith('Needs') && $('#waiting').hidden, 'the notice stayed after the OK');
     });
 
+    await test('Approvals: the buttons are on screen, and a press is not described twice', async () => {
+      newChat(); setCodeRoot('/tmp/qwen-selftest');
+      const plan = Array.from({ length: 14 }, (_, i) => ({ step: `Step ${i + 1}`, status: 'pending' }));
+      agentScript = [
+        { content: 'Here is the plan.', tool_calls: [{ function: { name: 'update_plan', arguments: { steps: plan } } }] },
+        { content: 'Long note.\n\n'.repeat(40), tool_calls: [{ function: { name: 'write_file', arguments: { path: 'b.txt', content: 'hi' } } }] },
+        { content: 'Done.' }];
+      send('Make b.txt');
+      await until(() => document.querySelector('.tool.ask'), 'the approval card');
+      const inView = () => { const v = els.scroll.getBoundingClientRect(), b = document.querySelector('.tool.ask .approve').getBoundingClientRect(); return b.top >= v.top && b.bottom <= v.bottom + 8; };
+      assert(els.scroll.scrollHeight > els.scroll.clientHeight + 300, 'the test reply is too short to scroll');
+      assert(inView(), 'the approval buttons are off screen');
+      els.scroll.scrollTop = 0; updateFloating();
+      assert(!$('#waiting').hidden, 'no notice while the buttons are off screen');
+      $('#waiting').click();
+      assert(inView() && $('#waiting').hidden, 'the notice did not lead to the buttons');
+      document.querySelector('.tool.ask [data-approve="once"]').click();
+      await finished();
+      const press = (preview, args) => toolCard({ name: 'press_element', status: 'ask', preview, args }, 0);
+      assert(!press('Press Button "7" in Calculator', { id: 3, expect: '7', app: 'Calculator' }).includes('<pre>'), 'the press is described twice');
+      assert(press('Press Button "7" in Calculator', { id: 3, expect: 'Button "7"', app: 'Calculator' }).includes('press <code>7</code>'), 'the button name is not tidy');
+      assert(press('Press Button "Delete" in Calculator', { id: 3, expect: '7', app: 'Calculator' }).includes('Delete'), 'a preview that differs from the title was hidden');
+    });
+
     await test('Deleting a chat can be undone', async () => {
       newChat(); send('Keep me'); await finished();
       const c = current, item = document.querySelector('.chat-item.active');

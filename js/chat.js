@@ -237,9 +237,18 @@ function rescueMessages(history, thinking) {
 }
 const RESCUE_NOTE = 'Ran out of thinking time, so this answer was written from its reasoning so far. It may be less reliable.';
 
+// Follow the reply until you scroll up, and again once you are back at the end. How much was
+// just added doesn't matter: a plan with an approval card is taller than any fixed distance.
+let following = true, lastTop = 0;
+els.scroll.addEventListener('scroll', () => {
+  const s = els.scroll, near = s.scrollHeight - s.scrollTop - s.clientHeight < 150;
+  if (near) following = true;
+  else if (s.scrollTop < lastTop) following = false;
+  lastTop = s.scrollTop;
+}, { passive: true });
 function scrollDown(force) {
-  const s = els.scroll;
-  if (force || s.scrollHeight - s.scrollTop - s.clientHeight < 150) s.scrollTop = s.scrollHeight;
+  if (force) following = true;
+  if (following) els.scroll.scrollTop = els.scroll.scrollHeight;
 }
 
 // ---------- Composer ----------
