@@ -476,7 +476,7 @@ def reminder_add(_root=None, title="", due="", list="", notes="", dry_run=True):
     if not title:
         raise ToolError("give the reminder's title")
     if dry_run:
-        return {"preview": title + (f"\nDue {due}" if due else "") + (f"\nList: {list}" if list else "") + (f"\n{notes}" if notes else ""),
+        return {"preview": title + (f"\nDue {due}" if due else "") + f"\nList: {list or 'your default one'}" + (f"\n{notes}" if notes else ""),
                 "summary": "Add a reminder"}
     return hands("add_reminder", {"title": title, "due": due, "list": list, "notes": notes})["done"]
 

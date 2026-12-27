@@ -14,6 +14,7 @@ import hashlib
 import html
 import json
 import os
+import pwd
 import re
 import secrets
 import subprocess
@@ -190,6 +191,7 @@ def status():
             "id": pid, "name": p["name"], "products": p["products"],
             "configured": bool(client and client.get("client_id")),
             "connected": bool(token and token.get("refresh_token") or token and token.get("access_token")),
+            "expired": bool(token and token.get("expired")),
             "account": (token or {}).get("account", ""),
             "redirect_uri": redirect_uri(pid),
             "secret": p["secret"],
@@ -267,15 +269,30 @@ def _token_request(pid, form):
     code, content, _ = _http("POST", p["token"], form=form, headers=headers)
     j = _as_json(content)
     if code != 200 or "access_token" not in j:
-        raise ConnectorError(f"{p['name']} sign-in failed: {_err_text(j, content)}")
+        e = ConnectorError(f"{p['name']} sign-in failed: {_err_text(j, content)}")
+        e.revoked = j.get("error") in ("invalid_grant", "invalid_request") if isinstance(j, dict) else False
+        raise e
     return j
+
+
+def owner_name():
+    """The Mac account's full name, to sign emails with ("" if there isn't one)."""
+    try:
+        return pwd.getpwuid(os.getuid()).pw_gecos.split(",")[0].strip()
+    except KeyError:
+        return ""
+
+
+def _sign_in_again(pid):
+    return ConnectorError(f"Your {PROVIDERS[pid]['name']} sign-in has expired. Sign in again in Connected accounts "
+                          "(Settings and more, at the bottom of the sidebar).")
 
 
 def finish(state, code, error=""):
     """Handle the redirect back from the provider. Returns (provider name, account)."""
     pend = _pending.pop(state or "", None)
     if not pend or time.time() - pend["created"] > 900:
-        raise ConnectorError("This sign-in link expired or was already used. Start again from Connectors.")
+        raise ConnectorError("This sign-in link expired or was already used. Start again from Connected accounts.")
     pid = pend["pid"]
     if error:
         raise ConnectorError(f"{PROVIDERS[pid]['name']} sign-in was cancelled ({error})")
@@ -332,15 +349,23 @@ def _access_token(pid, force=False):
     with _lock:
         token = _load(pid, "token")
         if not token:
-            raise ConnectorError(f"{PROVIDERS[pid]['name']} isn't connected. Connect it in Connectors (profile menu).")
+            raise ConnectorError(f"{PROVIDERS[pid]['name']} isn't connected. Connect it in Connected accounts (Settings and more).")
+        if token.get("expired"):
+            raise _sign_in_again(pid)
         if not force and token.get("access_token") and time.time() < token.get("expires_at", 0):
             return token["access_token"]
         if not token.get("refresh_token"):
-            raise ConnectorError(f"Your {PROVIDERS[pid]['name']} sign-in expired. Reconnect it in Connectors.")
+            token["expired"] = True
+            _save(pid, "token", token)
+            raise _sign_in_again(pid)
         try:
             j = _token_request(pid, {"grant_type": "refresh_token", "refresh_token": token["refresh_token"]})
         except ConnectorError as e:
-            raise ConnectorError(f"Your {PROVIDERS[pid]['name']} sign-in expired or was revoked. Reconnect it in Connectors. ({e})")
+            if not getattr(e, "revoked", False):
+                raise  # a passing problem: the sign-in itself may still be good
+            token["expired"] = True  # remembered until the owner signs in again
+            _save(pid, "token", token)
+            raise _sign_in_again(pid)
         token["access_token"] = j["access_token"]
         token["expires_at"] = time.time() + int(j.get("expires_in") or 3600) - 60
         if j.get("refresh_token"):  # Microsoft and X rotate refresh tokens
@@ -866,6 +891,7 @@ def call(name, args, dry_run=True):
     if missing:
         raise ConnectorError(f"missing: {', '.join(missing)}")
     if writes:
+        _access_token(pid)  # an expired sign-in shows now, not after the owner has approved the text
         out = fn(**kwargs, dry_run=bool(dry_run))
         return out if isinstance(out, dict) else {"result": out}
     return {"result": fn(**kwargs)}

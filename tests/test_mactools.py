@@ -139,6 +139,10 @@ class Helper(unittest.TestCase):
         self.assertIn("Calendar: your default one", ask())
         self.assertIn("Calendar: Home", ask(calendar="Home"))
 
+    def test_a_new_reminder_says_which_list(self):
+        self.assertIn("List: your default one", m.reminder_add(title="Tea")["preview"])
+        self.assertIn("List: Home", m.reminder_add(title="Tea", list="Home")["preview"])
+
 
 if __name__ == "__main__":
     unittest.main()

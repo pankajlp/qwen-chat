@@ -255,7 +255,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         try:
             if self.path == "/connectors/status":
                 return self._json(200, {"providers": connectors.status(), "tools": connectors.tool_schemas(),
-                                        "write_tools": connectors.write_tools(), "can_connect": not self.owner})
+                                        "write_tools": connectors.write_tools(), "can_connect": not self.owner,
+                                        "user": connectors.owner_name()})
             if self.path == "/connectors/client":
                 connectors.save_client(pid, req.get("client_id"), req.get("client_secret", ""))
                 return self._json(200, {"ok": True})

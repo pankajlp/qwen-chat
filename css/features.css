@@ -199,4 +199,4 @@ details.tool pre.conn-preview { white-space: pre-wrap; font-family: inherit; fon
 #slash-pop button.sel, #slash-pop button:hover { background: var(--hover); }
 #slash-pop b { font-family: "JetBrains Mono", ui-monospace, monospace; font-weight: 500; white-space: nowrap; }
 #slash-pop span { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
+.conn-state.again { color: var(--ask); }

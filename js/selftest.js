@@ -258,6 +258,28 @@
       await refreshConnectors();
       const savedCaps = modelCaps[els.model.value];
       modelCaps[els.model.value] = ['completion', 'tools', 'thinking'];
+    await test('Accounts: emails are signed with your name, and an expired sign-in shows how to fix it', async () => {
+      const google = { id: 'google', name: 'Google', products: 'Gmail', configured: true, connected: true, expired: true, account: 'me@test', redirect_uri: '', secret: 'required', scopes: [] };
+      fakeConn = { providers: [google], tools: [], write_tools: [], can_connect: true, user: 'Asha Rao' };
+      await refreshConnectors();
+      assert(accountsSystemPrompt().includes('Sign emails as Asha Rao.'), 'emails are not signed with the name');
+      fakeConn.user = ''; await refreshConnectors();
+      assert(accountsSystemPrompt().includes('End emails without a name.') && !accountsSystemPrompt().includes('Settings'), 'a button label is used as the name');
+      openConnectors(); await sleep(50);
+      const text = $('#conn-list').textContent;
+      $('#conn-dlg').close();
+      assert(text.includes('Sign-in expired') && text.includes('Sign in again'), `Connected accounts says: ${text.slice(0, 120)}`);
+      newChat(); send('Hello'); await finished();
+      const div = [...els.messages.children].at(-1);
+      renderCode(div, { role: 'assistant', content: 'It expired.', time: Date.now(), steps: [{ type: 'tool', name: 'gmail_search', args: {}, status: 'error', result: 'Your Google sign-in has expired. Sign in again in Connected accounts.' }] }, false);
+      const b = div.querySelector('.sign-in-again .btn');
+      assert(b, 'no way to sign in again under the answer');
+      b.click();
+      const open = $('#conn-dlg').open; $('#conn-dlg').close();
+      assert(open, 'the button did not open Connected accounts');
+      fakeConn = null;
+    });
+
       settings.accounts = true; settings.think = true;
       newChat(); send('LONGTHINK what is the total?');
       await finished();

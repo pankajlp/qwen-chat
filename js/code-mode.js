@@ -825,6 +825,8 @@ function renderCode(div, m, live) {
   if (m.rescued) html += `<div class="jev-note rescue-note">${RESCUE_NOTE}</div>`;
   if (m.error) html += `<div class="content error">⚠ ${esc(m.error)}</div>`;
   if (live && !m.error) {
+  // An expired sign-in can only be fixed by the owner: put the way to do it right under the answer
+  if (!live && did.some((s) => s.status === 'error' && /sign-in has expired/.test(s.result || ''))) html += '<p class="sign-in-again"><button type="button" class="btn primary">Open Connected accounts</button></p>';
     const waiting = m.steps.at(-1);
     if (!waiting || waiting.type === 'tool' && waiting.status === 'done' || waiting.type === 'tool' && waiting.status === 'error' || m.liveThinking)
       html += `<div class="code-live"><span class="spinner"></span>${m.planning ? 'Planning…' : m.liveThinking ? 'Thinking…' : 'Working…'}${m.stalled ? ' The model has not answered for a while. If another big AI app is running (an image or video render, for example), the Mac may be out of memory: this continues when it finishes, or press Stop.' : ''}</div>`;
@@ -854,3 +856,4 @@ function renderCode(div, m, live) {
     body.querySelector('.retry').onclick = () => regenerate(div);
   }
 }
+    if (body.querySelector('.sign-in-again')) body.querySelector('.sign-in-again .btn').onclick = openConnectors;

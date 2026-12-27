@@ -139,6 +139,26 @@ class OAuthTests(Base):
         self.assertEqual(t["access_token"], "AT9")
         self.assertEqual(t["refresh_token"], "RT1")  # Google doesn't rotate: keep the old one
 
+    def test_expired_sign_in_is_remembered_and_shown_before_approval(self):
+        connect("google", self.http, [("GET", "openidconnect", {"email": "a@b.co"})])
+        t = json.loads(C._store["google.token"]); t["expires_at"] = 0; C._store["google.token"] = json.dumps(t)
+        google = lambda: next(s for s in C.status() if s["id"] == "google")
+        mail = {"to": "bob@example.com", "subject": "Hi", "body": "Hello"}
+        # a passing problem is not an expired sign-in
+        self.http.rules.insert(0, ("POST", "oauth2.googleapis.com/token", 503, {"error": "temporarily_unavailable"}, None))
+        with self.assertRaises(C.ConnectorError):
+            C.call("gmail_send", mail, dry_run=True)
+        self.assertFalse(google()["expired"])
+        # a revoked one is: the preview already fails, so nobody approves an email that can't go out
+        self.http.rules[0] = ("POST", "oauth2.googleapis.com/token", 400, {"error": "invalid_grant"}, None)
+        with self.assertRaisesRegex(C.ConnectorError, "sign-in has expired"):
+            C.call("gmail_send", mail, dry_run=True)
+        self.assertTrue(google()["expired"])
+        # signing in again clears it
+        self.http.rules.pop(0)
+        connect("google", self.http, [("GET", "openidconnect", {"email": "a@b.co"})])
+        self.assertFalse(google()["expired"])
+
     def test_disconnect_revokes(self):
         connect("google", self.http, [("GET", "openidconnect", {"email": "a@b.co"})])
         self.http.on("POST", "oauth2.googleapis.com/revoke", body={})
