@@ -271,6 +271,7 @@ async function proveClaim(div, i) {
   const m = div._msg, c = m?.checks?.[i];
   if (!c || provingNow.has(c)) return;
   if (controller) return toast('Wait for the reply to finish');
+  if (chatOnly()) return toast('Apple’s model can’t check claims. Pick Qwen in the model menu first.');
   const wasDoubtful = c.p < VERIFY_DOUBT;
   provingNow.add(c);
   updateAssistant(div, m, false);

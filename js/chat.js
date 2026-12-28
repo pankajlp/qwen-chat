@@ -53,7 +53,7 @@ async function regenerate(div) {
 
 async function generate({ branches, prev } = {}) {
   if (current?.code) return generateCode({ branches, prev });
-  if (settings.accounts && conn.tools.length) return generateAccounts({ branches, prev });
+  if (settings.accounts && conn.tools.length && !chatOnly()) return generateAccounts({ branches, prev });
   const chat = current;
   const msg = { role: 'assistant', content: '', thinking: '', model: els.model.value, time: Date.now() };
   const div = addMessage({ role: 'assistant', content: '' });
@@ -83,8 +83,9 @@ async function generate({ branches, prev } = {}) {
   }
 
   // Auto: decide per message whether to search, fact-check, think, or ask a clarifying question
-  const auto = settings.auto !== false;
-  let useWeb = settings.web, useVerify = settings.verify !== false, useThink = settings.think;
+  const plain = chatOnly();  // these checks read the model's word scores, which a chat-only model doesn't give
+  const auto = settings.auto !== false && !plain;
+  let useWeb = settings.web && !(plain && settings.auto !== false), useVerify = settings.verify !== false && !plain, useThink = settings.think && !plain;
   try {
     if (auto) {
       const lastAssistant = [...chat.messages].reverse().find((m) => m.role === 'assistant');
@@ -106,7 +107,7 @@ async function generate({ branches, prev } = {}) {
       delete msg.status;
       paint();
     }
-    if (settings.jev && await runJev(msg, history, controller.signal, paint)) throw JEV_DONE;
+    if (settings.jev && !plain && await runJev(msg, history, controller.signal, paint)) throw JEV_DONE;
     const options = useThink ? thinkOptions(history) : { num_ctx: contextSize(history) };
     const last = await streamChat({ model: els.model.value, messages: history, stream: true, think: useThink, options }, controller.signal, (data) => {
       if (data.message?.thinking) msg.thinking += data.message.thinking;
@@ -182,7 +183,7 @@ async function generate({ branches, prev } = {}) {
 
 // In the background, once a reply is done: remember lasting facts, and index the chat for later
 async function afterReply(lastUserText, msg, chat) {
-  if (lastUserText && memOn()) await learnFromTurn(lastUserText, msg, chat);
+  if (lastUserText && memOn() && !chatOnly()) await learnFromTurn(lastUserText, msg, chat);
   if (!controller) await digestAhead(chat);
   if (!controller) tidyIndex();
 }
@@ -382,10 +383,19 @@ function setThink(v) { settings.think = v; saveSettings(); els.think.setAttribut
 function setJev(v) { settings.jev = v; saveSettings(); $('#jev-toggle').setAttribute('aria-pressed', String(!!v)); }
 $('#jev-toggle').onclick = () => setJev(!settings.jev);
 els.think.onclick = () => { if (codeRootNow() || !takeOver('think')) setThink(!settings.think); };
-els.model.onchange = () => { settings.model = els.model.value; saveSettings(); };
+els.model.onchange = () => {
+  settings.model = els.model.value; saveSettings();
+  if (chatOnly()) toast('Apple’s model is for short, simple chats. It can’t use your accounts or files, or fact-check.');
+};
+
+// Apple's own model, offered by server.py on this Mac only: small, and it can only chat
+const APPLE_MODEL = 'apple-on-device';
+const chatOnly = () => els.model.value === APPLE_MODEL;
+
 
 // qwen3.8:27b → Qwen 3.8 27B, qwen3-coder-128k:latest → Qwen 3 Coder 128K
 function modelLabel(name) {
+  if (name === APPLE_MODEL) return 'Apple (on this Mac)';
   const [base, tag = ''] = name.replace(/^.*\//, '').split(':');
   const words = base.replace(/([a-z])(\d)/i, '$1 $2').split(/[-_\s]+/).map((w) => /^\d+k$/i.test(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1));
   return [...words, tag && tag !== 'latest' ? (/^\d+(\.\d+)?b$/i.test(tag) ? tag.toUpperCase() : tag) : ''].filter(Boolean).join(' ');
@@ -412,7 +422,7 @@ async function loadModels() {
         if (ctxKey) modelCaps[m.name + ':ctx'] = info.model_info[ctxKey];
       } catch {}
     });
-    dot.className = 'dot ok'; txt.textContent = 'Ready'; txt.title = `Ollama is running with ${models.length} model${models.length > 1 ? 's' : ''}`;
+    dot.className = 'dot ok'; txt.textContent = 'Ready'; { const n = models.filter((m) => m.name !== APPLE_MODEL).length; txt.title = `Ollama is running with ${n} model${n === 1 ? '' : 's'}`; }
     $('#offline').hidden = true;
   } catch {
     dot.className = 'dot bad'; txt.textContent = 'Not running'; txt.title = 'Ollama can’t be reached';

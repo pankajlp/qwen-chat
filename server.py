@@ -4,6 +4,7 @@ import base64
 import errno
 import html
 import secrets
+import signal
 import subprocess
 import threading
 import time
@@ -16,6 +17,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
+import apple
 import browser
 import codetools
 import connectors
@@ -377,9 +379,69 @@ div{{max-width:420px;text-align:center}}h1{{font:500 24px Georgia,serif}}p{{colo
         except Exception as e:
             return self._json(503, {"error": str(e) or e.__class__.__name__})
 
+    def _apple(self, body):
+        """Apple's own model, for the app on this Mac only: not the public link, nor other devices.
+        Returns True if the request was for it and has been answered."""
+        if self.public or self.owner or not self._local_host():
+            return False
+        path = self.path.split("?")[0]
+        if self.command == "GET" and path == "/api/tags":
+            if not apple.APPLE.available():
+                return False
+            try:
+                with urllib.request.urlopen(OLLAMA + "/api/tags", timeout=10) as r:
+                    j = json.loads(r.read())
+            except (OSError, ValueError):
+                return False  # Ollama is off: let the usual error through
+            j["models"] = (j.get("models") or []) + [apple.APPLE.tag()]
+            self._json(200, j)
+            return True
+        if self.command != "POST" or path not in ("/api/chat", "/api/show") or not body:
+            return False
+        try:
+            j = json.loads(body)
+        except ValueError:
+            return False
+        if not isinstance(j, dict) or j.get("model") != apple.NAME:
+            return False
+        if path == "/api/show":
+            self._json(200, apple.APPLE.show())
+            return True
+        chunks = apple.APPLE.chat(j)
+        try:
+            if j.get("stream") is False:
+                parts = list(chunks)
+                last = dict(parts[-1], message={"role": "assistant", "content": "".join(p["message"]["content"] for p in parts)})
+                self._json(200, last)
+                return True
+            first = next(chunks)  # an error before any text still gets a proper status
+        except apple.AppleError as e:
+            self._json(502, {"error": str(e)})
+            return True
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        try:
+            self.wfile.write(json.dumps(first).encode() + b"\n")
+            self.wfile.flush()
+            try:
+                for c in chunks:
+                    self.wfile.write(json.dumps(c).encode() + b"\n")
+                    self.wfile.flush()
+            except apple.AppleError as e:
+                self.wfile.write(json.dumps({"error": str(e)}).encode() + b"\n")
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # user pressed Stop
+        finally:
+            chunks.close()
+        return True
+
     def _proxy(self):
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else None
+        if self._apple(body):
+            return
         if self.public:
             # Visitors may chat and list models, but not pull, delete, create or copy them
             if (self.command, self.path.split("?")[0]) not in PUBLIC_API:
@@ -486,6 +548,7 @@ if __name__ == "__main__":
     print(f"Qwen Chat running at {url}  (Ollama: {OLLAMA})  — Ctrl+C to stop")
     if "--no-browser" not in sys.argv:
         webbrowser.open(url)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # so helpers such as Apple's model stop too
     try:
         server.serve_forever()
     except KeyboardInterrupt:

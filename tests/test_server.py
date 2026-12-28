@@ -53,7 +53,7 @@ class ServerRules(unittest.TestCase):
             with open(os.path.join(cls.home, rel), "w") as f:
                 f.write(text)
         env = dict(os.environ, HOME=cls.home, PORT=str(cls.port), PUBLIC_PORT=str(cls.pub), OWNER_PORT=str(cls.own),
-                   OWNER_LOGIN=OWNER, OLLAMA_HOST="http://127.0.0.1:9", VOICE_PYTHON="/usr/bin/false")
+                   OWNER_LOGIN=OWNER, OLLAMA_HOST="http://127.0.0.1:9", VOICE_PYTHON="/usr/bin/false", FM_BIN="/usr/bin/false")
         cls.proc = subprocess.Popen([sys.executable, "server.py", "--no-browser"], cwd=ROOT, env=env,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(100):

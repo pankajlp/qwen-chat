@@ -8,10 +8,11 @@
 
 // ---------- Sizes ----------
 const MAX_WINDOW = 65536;        // tokens; a larger window needs more memory than most Macs can spare
-const LONG_CHAT = 22000;         // above this many tokens, the older part of a chat is summed up
-const KEEP_RECENT = 9000;        // …and about this much of the newest part is kept as it is
-const DIGEST_PART = 12000;       // how much is summed up at a time
 const maxWindow = () => Math.min(modelCaps[els.model.value + ':ctx'] || 40960, MAX_WINDOW);
+const smallWindow = () => maxWindow() < 16384;                  // such as Apple's model, with 8192
+const longChat = () => smallWindow() ? 3000 : 22000;            // above this many tokens, the older part of a chat is summed up
+const keepRecent = () => smallWindow() ? 1500 : 9000;           // …and about this much of the newest part is kept as it is
+const digestPart = () => smallWindow() ? 3000 : 12000;          // how much is summed up at a time
 // English is about 3.5 characters a token; Hindi and other scripts are close to one each
 function tokensIn(text) {
   const s = String(text || ''), other = (s.match(/[^\x00-\x7f]/g) || []).length;
@@ -224,13 +225,13 @@ async function updateDigest(chat, limit, signal, onPart) {
   if (tokensOf(api.slice(d?.upto || 0)) <= limit) return d;
   // Keep whole exchanges from the end, always including the latest message
   let cut = all.length - 1, size = tokensOf([api[cut]]);
-  while (cut > 0 && size + tokensOf([api[cut - 1]]) <= KEEP_RECENT) size += tokensOf([api[--cut]]);
+  while (cut > 0 && size + tokensOf([api[cut - 1]]) <= keepRecent()) size += tokensOf([api[--cut]]);
   while (cut < all.length - 1 && all[cut].role !== 'user') cut++;
   if (cut <= (d?.upto || 0)) return d;
   let text = d?.text || '', part = [], n = 0;
   const parts = [];
-  for (const m of api.slice(d?.upto || 0, cut)) for (const p of splitTokens(m.content, DIGEST_PART)) {
-    if (n + tokensIn(p) > DIGEST_PART && part.length) { parts.push(part); part = []; n = 0; }
+  for (const m of api.slice(d?.upto || 0, cut)) for (const p of splitTokens(m.content, digestPart())) {
+    if (n + tokensIn(p) > digestPart() && part.length) { parts.push(part); part = []; n = 0; }
     part.push(`${m.role === 'user' ? 'User' : 'Qwen'}: ${p}`); n += tokensIn(p);
   }
   if (part.length) parts.push(part);
@@ -239,7 +240,7 @@ async function updateDigest(chat, limit, signal, onPart) {
     onPart?.(i + 1, parts.length);
     const out = await ollamaChat({ messages: [{ role: 'system', content: DIGEST_PROMPT },
       { role: 'user', content: `Notes so far:\n${text || '(none yet)'}\n\nNew part of the conversation:\n<<<\n${p.join('\n\n')}\n>>>` }],
-      options: { temperature: 0.2, num_ctx: 32768, num_predict: 1600 } }, signal);
+      options: { temperature: 0.2, num_ctx: 32768, num_predict: smallWindow() ? 900 : 1600 } }, signal);
     text = (out.message?.content || '').trim() || text;
   }
   chat.digest = { upto: cut, mark, text };
@@ -249,9 +250,9 @@ async function updateDigest(chat, limit, signal, onPart) {
 // After a reply, get the notes ready early, so the next message doesn't wait for them. A new message stops it.
 let digestJob = null;
 async function digestAhead(chat) {
-  if (tokensOf(chat.messages.map(toApi)) <= LONG_CHAT * 0.7) return;
+  if (tokensOf(chat.messages.map(toApi)) <= longChat() * 0.7) return;
   const job = digestJob = new AbortController();
-  try { await updateDigest(chat, LONG_CHAT * 0.6, job.signal); } catch { /* done with the next message instead */ }
+  try { await updateDigest(chat, longChat() * 0.6, job.signal); } catch { /* done with the next message instead */ }
   if (digestJob === job) digestJob = null;
 }
 
@@ -259,8 +260,8 @@ async function digestAhead(chat) {
 async function fitChat(chat, latest, signal, paint, msg) {
   digestJob?.abort();
   const all = chat.messages, api = all.map(toApi);
-  if (tokensOf(api) <= LONG_CHAT) return { messages: api, notes: '', from: 0 };
-  const d = await updateDigest(chat, LONG_CHAT * 0.75, signal, (i, n) => {
+  if (tokensOf(api) <= longChat()) return { messages: api, notes: '', from: 0 };
+  const d = await updateDigest(chat, longChat() * 0.75, signal, (i, n) => {
     msg.status = `This is a long chat: noting down the older part${n > 1 ? ` (${i} of ${n})` : ''}…`; paint();
   });
   const cut = d?.upto || 0;

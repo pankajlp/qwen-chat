@@ -552,6 +552,34 @@
       assert(contextSize([{ role: 'user', content: 'x'.repeat(2e6) }]) <= MAX_WINDOW, 'the window is not capped');
       settings.pastChats = false;
     });
+    await test("Apple's model: plain chat only, with a small window and its limits respected", async () => {
+      const before = els.model.value, n = calls.length;
+      if (![...els.model.options].some((o) => o.value === APPLE_MODEL)) els.model.append(new Option(modelLabel(APPLE_MODEL), APPLE_MODEL));
+      const caps = [modelCaps[APPLE_MODEL], modelCaps[APPLE_MODEL + ':ctx']];
+      modelCaps[APPLE_MODEL] = ['completion', 'vision']; modelCaps[APPLE_MODEL + ':ctx'] = 8192;
+      const tools = conn.tools;
+      try {
+        els.model.value = APPLE_MODEL;
+        assert(modelLabel(APPLE_MODEL) === 'Apple (on this Mac)' && chatOnly(), 'it is not recognised');
+        Object.assign(settings, { auto: true, web: true, verify: true, think: true, jev: true, memory: true, accounts: true });
+        conn.tools = [{ type: 'function', function: { name: 'x' } }];
+        newChat(); send('Say hello to my neighbour please'); await finished(); await sleep(50);
+        const sent = calls.slice(n).filter((c) => c.url.startsWith('/api/chat'));
+        assert(sent.length === 1, `${sent.length} requests were sent instead of one`);
+        assert(!sent[0].body.think && !sent[0].body.tools && !sent[0].body.logprobs && sent[0].body.options.num_ctx <= 8192, 'it was asked for something it cannot do');
+        assert(!calls.slice(n).some((c) => c.url.startsWith('/web/')), 'it searched the web in Auto');
+        const messages = [];
+        for (let i = 0; i < 12; i++) messages.push({ role: 'user', content: `Go on, part ${i}`, time: i * 2 + 1 }, { role: 'assistant', content: 'Paper moved along trade routes. '.repeat(50), time: i * 2 + 2 });
+        const chat = { id: 'small', title: 'Paper', created: 1, messages: [...messages, { role: 'user', content: 'And then?', time: 999 }] };
+        const fit = await fitChat(chat, 'And then?', new AbortController().signal, () => {}, {});
+        assert(fit.from > 0 && tokensOf(fit.messages) < 3000, 'a long chat was not shortened to fit');
+      } finally {
+        conn.tools = tools; els.model.value = before;
+        [modelCaps[APPLE_MODEL], modelCaps[APPLE_MODEL + ':ctx']] = caps;
+        Object.assign(settings, { auto: false, web: false, verify: false, think: false, jev: false, memory: false, accounts: false });
+      }
+      assert(longChat() === 22000 || smallWindow(), 'other models lost their larger limits');
+    });
     await test('A stray </think> in a reply is dropped', async () => {
       assert(endThinkTag('Canberra.\n</think>\n\nIt is Canberra.') === 'It is Canberra.' && endThinkTag('Canberra.\n</think>') === 'Canberra.' && endThinkTag('plain') === 'plain', 'the tag was kept');
     });

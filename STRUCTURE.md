@@ -33,6 +33,7 @@ runs at startup can only use things from the same or earlier files):
 | `mactools.py` | Your Mac mode: apps, Calendar, Reminders, Notes, clipboard, Shortcuts, screenshots, pressing and typing. This Mac and the owner's devices, never the public link |
 | `browser.py` | Your Mac mode: Qwen's own browser window (open, read, click, fill in), driven over a private pipe |
 | `bin/QwenHands.swift` | Qwen Hands, the small helper app that holds the macOS permissions for the screen, Calendar and Reminders. Build with `bin/build-hands.sh` |
+| `apple.py` | Apple's on-device model: runs `fm serve` on a private socket and translates to and from Ollama's format |
 | `connectors.py` | OAuth sign-in and the Google / Microsoft / X tools; tokens in the macOS Keychain |
 | `skills.py` | Reads `skills/` (read-only) |
 | `ocr.py` | Reads scans and photos with the local vision model (Tesseract fallback) |
