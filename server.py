@@ -3,6 +3,7 @@
 import base64
 import errno
 import html
+import re
 import secrets
 import signal
 import subprocess
@@ -34,6 +35,8 @@ connectors.PORT = PORT  # sign-in redirects come back to this Mac's own listener
 PUBLIC_PORT = int(os.environ.get("PUBLIC_PORT", "0"))
 PUBLIC_API = {("POST", "/api/chat"), ("POST", "/api/show"), ("GET", "/api/tags"), ("GET", "/api/version")}
 PUBLIC_FILES = ("/jev-calibration.js", "/voice-worker.js", "/voice-capture.js")
+# Models with their refusals removed are for the owner, never for visitors of the public link
+PRIVATE_MODELS = re.compile(r"uncensored|abliterat|heretic|dolphin", re.I)
 PUBLIC_MAX_CTX = 65536  # stops a visitor from asking for a context window that would exhaust memory
 # Optional owner listener: the full app (Code mode included) for the owner's own devices.
 # Put it behind `tailscale serve` (never funnel): Tailscale then vouches for who is asking
@@ -437,6 +440,14 @@ div{{max-width:420px;text-align:center}}h1{{font:500 24px Georgia,serif}}p{{colo
             chunks.close()
         return True
 
+    def _public_models(self):
+        try:
+            with urllib.request.urlopen(OLLAMA + "/api/tags", timeout=10) as r:
+                models = json.loads(r.read()).get("models") or []
+        except (OSError, ValueError):
+            return self._json(502, {"error": "Cannot reach Ollama"})
+        self._json(200, {"models": [m for m in models if not PRIVATE_MODELS.search(str(m.get("name")))]})
+
     def _proxy(self):
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else None
@@ -446,9 +457,14 @@ div{{max-width:420px;text-align:center}}h1{{font:500 24px Georgia,serif}}p{{colo
             # Visitors may chat and list models, but not pull, delete, create or copy them
             if (self.command, self.path.split("?")[0]) not in PUBLIC_API:
                 return self._json(403, {"error": "not available on the public link"})
+            if self.path.split("?")[0] == "/api/tags":
+                return self._public_models()
             if body:
                 try:
                     j = json.loads(body)
+                    # Ollama reads these keys whatever their capitals, so "Model" must not slip past
+                    if any(k.lower() in ("model", "name") and PRIVATE_MODELS.search(str(v)) for k, v in j.items()):
+                        return self._json(404, {"error": "model not found"})
                     opts = j.get("options") if isinstance(j.get("options"), dict) else {}
                     if int(opts.get("num_ctx") or 0) > PUBLIC_MAX_CTX:
                         opts["num_ctx"] = PUBLIC_MAX_CTX
@@ -457,6 +473,8 @@ div{{max-width:420px;text-align:center}}h1{{font:500 24px Georgia,serif}}p{{colo
                     body = json.dumps(j).encode()
                 except (ValueError, TypeError, AttributeError):
                     return self._json(400, {"error": "bad request"})
+        if body and self.command == "POST" and self.path.split("?")[0] == "/api/chat":
+            body = steady_context(body)
         req = urllib.request.Request(
             OLLAMA + self.path,
             data=body,
@@ -491,6 +509,31 @@ div{{max-width:420px;text-align:center}}h1{{font:500 24px Georgia,serif}}p{{colo
             pass  # user pressed Stop
         finally:
             resp.close()
+
+
+MIN_CTX = 8192
+CTX_USED = {}  # model -> (context size it was last loaded with, when)
+
+
+def steady_context(body, now=None):
+    """Ollama reloads many models, for several seconds, whenever a request asks for another context size. One
+    message makes several small requests, so they keep the size the model already has unless they need more."""
+    now = time.monotonic() if now is None else now
+    try:
+        j = json.loads(body)
+        model, opts = j["model"], j.get("options") or {}
+        asked = int(opts.get("num_ctx") or 0)
+        last, when = CTX_USED.get(model, (0, 0))
+        if now - when > 300:  # by then Ollama has unloaded it
+            last = 0
+        # No size asked for: Ollama picks its own, so only step in when the text surely fits
+        if not asked and (not last or len(body) / 2 > last):
+            return body
+        size = max(asked, last, MIN_CTX)
+        CTX_USED[model] = (size, now)
+        return json.dumps(dict(j, options=dict(opts, num_ctx=size))).encode()
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return body  # let Ollama explain what is wrong with it
 
 
 class PublicHandler(Handler):

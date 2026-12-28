@@ -57,11 +57,11 @@ class FakeOllama(http.server.BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(obj).encode())
 
     def do_GET(self):
-        self._send(200, {"models": [{"name": "qwen3:14b"}]})
+        self._send(200, {"models": [{"name": "x/qwen-uncensored:latest"}, {"name": "dolphin3-mistral:24b"}, {"name": "qwen3:14b"}]})
 
     def do_POST(self):
         self.rfile.read(int(self.headers["Content-Length"]))
-        self._send(404, {"error": "model not found"})
+        self._send(404, {"error": "asked Ollama"})
 
 
 class AppleModel(unittest.TestCase):
@@ -112,7 +112,7 @@ class AppleModel(unittest.TestCase):
         return [m["name"] for m in json.loads(req(port, "/api/tags", headers=headers)[1])["models"]]
 
     def test_listed_after_the_other_models(self):
-        self.assertEqual(self.names(self.port), ["qwen3:14b", apple.NAME])
+        self.assertEqual(self.names(self.port), ["x/qwen-uncensored:latest", "dolphin3-mistral:24b", "qwen3:14b", apple.NAME])
         show = json.loads(req(self.port, "/api/show", "POST", {"model": apple.NAME})[1])
         self.assertEqual(show["capabilities"], ["completion", "vision"])
         self.assertEqual(show["model_info"]["apple.context_length"], 8192)
@@ -120,10 +120,21 @@ class AppleModel(unittest.TestCase):
     def test_only_for_the_app_on_this_mac(self):
         me = {"Tailscale-User-Login": OWNER}
         self.assertEqual(self.names(self.pub), ["qwen3:14b"])
-        self.assertEqual(self.names(self.own, me), ["qwen3:14b"])
+        self.assertNotIn(apple.NAME, self.names(self.own, me))
         self.assertEqual(self.chat(port=self.pub)[0], 404)
         self.assertEqual(self.chat(port=self.own, headers=me)[0], 404)
         self.assertEqual(self.chat(headers={"Host": "evil.example"})[0], 404)
+
+    def test_uncensored_models_are_kept_off_the_public_link(self):
+        name = "x/qwen-uncensored:latest"
+        self.assertEqual(self.names(self.pub), ["qwen3:14b"])
+        self.assertIn(name, self.names(self.own, {"Tailscale-User-Login": OWNER}))
+        for path in ("/api/chat", "/api/show"):
+            for body in ({"model": name}, {"Model": name.upper()}, {"name": name}, {"model": "qwen3:14b", "MODEL": name}):
+                status, text = req(self.pub, path, "POST", body)
+                self.assertEqual((status, "asked Ollama" in text), (404, False), (path, body))
+            self.assertIn("asked Ollama", req(self.pub, path, "POST", {"model": "qwen3:14b"})[1])
+            self.assertIn("asked Ollama", req(self.port, path, "POST", {"model": name})[1])
 
     def test_streamed_reply(self):
         status, text = self.chat(stream=True)
@@ -162,7 +173,7 @@ class AppleModel(unittest.TestCase):
         open(flag, "w").close()
         try:
             proc = self.launch(port)
-            self.assertEqual(self.names(port), ["qwen3:14b"])
+            self.assertNotIn(apple.NAME, self.names(port))
         finally:
             os.unlink(flag)
             proc.terminate()
@@ -181,6 +192,26 @@ class AppleModel(unittest.TestCase):
                 return
             time.sleep(0.1)
         self.fail("the model kept running")
+
+
+class SteadyContext(unittest.TestCase):
+    def size(self, now, model="m", text="hi", **options):
+        import server
+        body = json.dumps({"model": model, "messages": [{"role": "user", "content": text}], "options": options}).encode()
+        return json.loads(server.steady_context(body, now))["options"].get("num_ctx")
+
+    def test_small_requests_keep_the_loaded_size(self):
+        import server
+        server.CTX_USED.clear()
+        self.assertIsNone(self.size(1000))                       # nothing known yet: Ollama chooses
+        self.assertEqual(self.size(1000, num_ctx=4096), 8192)
+        self.assertEqual(self.size(1001, num_ctx=32768), 32768)  # a longer chat may grow it
+        self.assertEqual(self.size(1002, num_ctx=4096), 32768)
+        self.assertEqual(self.size(1003), 32768)
+        self.assertIsNone(self.size(1004, text="x" * 200000))    # might not fit: Ollama chooses
+        self.assertEqual(self.size(1005, model="other", num_ctx=4096), 8192)
+        self.assertEqual(self.size(9000, num_ctx=4096), 8192)    # unloaded meanwhile
+        self.assertEqual(server.steady_context(b"not json"), b"not json")
 
 
 if __name__ == "__main__":

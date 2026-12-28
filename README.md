@@ -10,6 +10,8 @@ on your own machine.
 - **Apple's built-in model** (macOS 27 with Apple Intelligence): appears in the model menu as "Apple (on this Mac)"
   once you have accepted Apple's terms with `sudo fm license`. It is small and only chats: no accounts, projects,
   fact-checks or memory learning. It is offered only to the app on this Mac, never on the public or Tailscale links.
+- **Uncensored models** (names with "uncensored", "abliterated", "heretic" or "dolphin") are never the default, and are
+  hidden and refused on the public link.
 - **Thinking rescue:** when a thinking model runs out of its token budget before answering, the
   app asks it once more, with thinking off, to answer from the end of its own reasoning. On the
   AIME benchmark this raised a 16k-token budget from 55.0% to 73.3%. The study is in

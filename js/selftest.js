@@ -411,6 +411,8 @@
     });
 
     await test('Models: names are readable and models that cannot chat are hidden', async () => {
+      assert(modelLabel('dolphin3-mistral:24b') === 'Dolphin 3 Mistral 24B', modelLabel('dolphin3-mistral:24b'));
+      assert(modelLabel('someone/qwen3.8-27b-uncensored:latest') === 'Qwen 3.8 27B Uncensored', modelLabel('someone/qwen3.8-27b-uncensored:latest'));
       assert(modelLabel('qwen3.8:27b') === 'Qwen 3.8 27B' && modelLabel('qwen3-coder-128k:latest') === 'Qwen 3 Coder 128K', `got "${modelLabel('qwen3.8:27b')}", "${modelLabel('qwen3-coder-128k:latest')}"`);
       assert(![...els.model.options].some((o) => /embed/i.test(o.value)), 'an embedding model is offered');
     });
@@ -579,6 +581,19 @@
         Object.assign(settings, { auto: false, web: false, verify: false, think: false, jev: false, memory: false, accounts: false });
       }
       assert(longChat() === 22000 || smallWindow(), 'other models lost their larger limits');
+    });
+    await test('A model without tools still chats when Accounts is on', async () => {
+      const before = els.model.value, tools = conn.tools, n = calls.length;
+      els.model.append(new Option('No tools', 'no-tools')); modelCaps['no-tools'] = ['completion'];
+      try {
+        els.model.value = 'no-tools'; settings.accounts = settings.think = true; conn.tools = [{ type: 'function', function: { name: 'x' } }];
+        newChat(); send('Say hello to my neighbour please'); await finished();
+        const sent = calls.slice(n).filter((c) => c.url.startsWith('/api/chat') && c.body?.stream);
+        assert(sent.length && sent.every((c) => !c.body.tools && !c.body.think) && current.messages.at(-1).content, 'it did not fall back to plain chat');
+      } finally {
+        els.model.value = before; conn.tools = tools; settings.accounts = settings.think = false; delete modelCaps['no-tools'];
+        [...els.model.options].find((o) => o.value === 'no-tools').remove();
+      }
     });
     await test('A stray </think> in a reply is dropped', async () => {
       assert(endThinkTag('Canberra.\n</think>\n\nIt is Canberra.') === 'It is Canberra.' && endThinkTag('Canberra.\n</think>') === 'Canberra.' && endThinkTag('plain') === 'plain', 'the tag was kept');

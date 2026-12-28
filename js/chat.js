@@ -53,7 +53,7 @@ async function regenerate(div) {
 
 async function generate({ branches, prev } = {}) {
   if (current?.code) return generateCode({ branches, prev });
-  if (settings.accounts && conn.tools.length && !chatOnly()) return generateAccounts({ branches, prev });
+  if (settings.accounts && conn.tools.length && !noTools()) return generateAccounts({ branches, prev });
   const chat = current;
   const msg = { role: 'assistant', content: '', thinking: '', model: els.model.value, time: Date.now() };
   const div = addMessage({ role: 'assistant', content: '' });
@@ -85,12 +85,13 @@ async function generate({ branches, prev } = {}) {
   // Auto: decide per message whether to search, fact-check, think, or ask a clarifying question
   const plain = chatOnly();  // these checks read the model's word scores, which a chat-only model doesn't give
   const auto = settings.auto !== false && !plain;
-  let useWeb = settings.web && !(plain && settings.auto !== false), useVerify = settings.verify !== false && !plain, useThink = settings.think && !plain;
+  let useWeb = settings.web && !(plain && settings.auto !== false), useVerify = settings.verify !== false && !plain, useThink = settings.think && !plain && !cannotThink();
   try {
     if (auto) {
       const lastAssistant = [...chat.messages].reverse().find((m) => m.role === 'assistant');
       msg.route = await autoRoute(msg, history, controller.signal, paint, { allowClarify: !(lastAssistant?.route?.clarify >= ROUTE_THRESHOLDS.clarify) });
       ({ web: useWeb, verify: useVerify, think: useThink } = routeChoices(msg.route));
+      if (cannotThink()) useThink = false;
       if (msg.route.clarify >= ROUTE_THRESHOLDS.clarify) {
         useWeb = useVerify = useThink = false;
         const note = 'The user\'s latest message is ambiguous or missing key details. Instead of answering, ask one short clarifying question — offer 2 to 4 concrete options if that helps. Do not answer yet.';
@@ -386,18 +387,22 @@ els.think.onclick = () => { if (codeRootNow() || !takeOver('think')) setThink(!s
 els.model.onchange = () => {
   settings.model = els.model.value; saveSettings();
   if (chatOnly()) toast('Apple’s model is for short, simple chats. It can’t use your accounts or files, or fact-check.');
+  else if (noTools()) toast(`${modelLabel(els.model.value)} can only chat. It can’t use your accounts, project folders or Your Mac.`);
 };
 
 // Apple's own model, offered by server.py on this Mac only: small, and it can only chat
 const APPLE_MODEL = 'apple-on-device';
 const chatOnly = () => els.model.value === APPLE_MODEL;
+// Models that can't call tools (Apple's, Dolphin) get plain chat even when Accounts is on
+const cannotThink = () => !!modelCaps[els.model.value]?.length && !modelCaps[els.model.value].includes('thinking');
+const noTools = () => chatOnly() || !!modelCaps[els.model.value]?.length && !modelCaps[els.model.value].includes('tools');
 
 
 // qwen3.8:27b → Qwen 3.8 27B, qwen3-coder-128k:latest → Qwen 3 Coder 128K
 function modelLabel(name) {
   if (name === APPLE_MODEL) return 'Apple (on this Mac)';
   const [base, tag = ''] = name.replace(/^.*\//, '').split(':');
-  const words = base.replace(/([a-z])(\d)/i, '$1 $2').split(/[-_\s]+/).map((w) => /^\d+k$/i.test(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1));
+  const words = base.replace(/([a-z])(\d)/i, '$1 $2').split(/[-_\s]+/).map((w) => /^\d+[kb]$/i.test(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1));
   return [...words, tag && tag !== 'latest' ? (/^\d+(\.\d+)?b$/i.test(tag) ? tag.toUpperCase() : tag) : ''].filter(Boolean).join(' ');
 }
 
@@ -409,6 +414,9 @@ async function loadModels() {
     if (!models.length) throw new Error('no models');
     // Embedding models can't chat, so they aren't offered
     const usable = models.filter((m) => !/embed/i.test(m.name));
+    // The newest model comes first and is the default; one with its refusals removed is only used when picked
+    const uncensored = (m) => /uncensored|abliterat|heretic|dolphin/i.test(m.name);
+    usable.sort((a, b) => uncensored(a) - uncensored(b));
     const option = (m) => `<option value="${esc(m.name)}">${esc(modelLabel(m.name))}</option>`;
     const coders = usable.filter((m) => /coder/i.test(m.name)), rest = usable.filter((m) => !coders.includes(m));
     els.model.innerHTML = rest.map(option).join('') + (coders.length ? `<optgroup label="For coding">${coders.map(option).join('')}</optgroup>` : '');
